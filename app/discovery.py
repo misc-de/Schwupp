@@ -58,6 +58,15 @@ _KIND_PRIORITY = {"chromecast": 5, "webos": 4, "sonos": 3, "airplay": 2, "dlna":
 # ein Lautsprecher und kein Spiegelziel.
 _AIRPLAY_VIDEO_BITS = (1 << 0) | (1 << 7)
 
+# Wege, die ein AirPlay-Fernseher überflüssig macht. Cast, webOS und Sonos
+# bleiben daneben stehen: ein TV mit Cast und AirPlay erscheint zweimal unter
+# seinem Namen, einmal je Protokoll.
+_BELOW_AIRPLAY = ("dlna", "raop")
+
+
+def _airplay_key(host: str) -> str:
+    return f"{host}#airplay"
+
 
 def _tag(xml: str, tag: str) -> str:
     m = re.search(rf"<{tag}>([^<]+)</{tag}>", xml)
@@ -249,7 +258,7 @@ class Discovery:
         self._dlna_stop = threading.Event()
         self._dlna_thread: threading.Thread | None = None
         # mDNS-Servicename -> uuid, damit ein "Removed" den Eintrag findet
-        self._airplay_by_service: dict[str, str] = {}
+        self._airplay_by_service: dict[str, tuple[str, ...]] = {}
         self._raop_by_service: dict[str, str] = {}
         # DLNA hat kein Removal-Signal: zählt, wie viele Scans ein Host schweigt
         self._dlna_misses: dict[str, int] = {}
@@ -257,16 +266,24 @@ class Discovery:
     @staticmethod
     def _key(info: ReceiverInfo) -> str:
         """Schlüssel fürs Dedup: der Host – außer bei Cast-Gruppen, die auf der
-        IP eines Mitglieds unter einem eigenen Port laufen."""
+        IP eines Mitglieds unter einem eigenen Port laufen, und bei AirPlay-
+        Fernsehern: die stehen als eigener Eintrag neben Cast/webOS desselben
+        Geräts, damit beide Wege wählbar bleiben."""
         if info.kind == "chromecast" and info.port not in (0, 8009):
             return f"{info.host}:{info.port}"
+        if info.kind == "airplay":
+            return _airplay_key(info.host)
         return info.host
 
     # -- Dedup über Host (ein TV kann via _googlecast UND _airplay/8009 auftauchen) --
     def _emit_add(self, info: ReceiverInfo) -> None:
-        old_uuid = None
+        removed: list[str] = []
         key = self._key(info)
         with self._lock:
+            # Ein AirPlay-Fernseher braucht seinen DLNA- oder RAOP-Weg nicht
+            # zusätzlich in der Liste: AirPlay kann mehr (Spiegeln mit Ton).
+            if info.kind in _BELOW_AIRPLAY and _airplay_key(info.host) in self._by_host:
+                return
             prev = self._by_host.get(key)
             if prev is not None:
                 if prev.uuid == info.uuid:
@@ -279,14 +296,19 @@ class Discovery:
                 # gleiche Stufe: echte CastInfo (raw) schlägt den reinen 8009-Probe
                 if pp == ip and prev.raw is not None and info.raw is None:
                     return
-                old_uuid = prev.uuid
+                removed.append(prev.uuid)
+            if info.kind == "airplay":
+                below = self._by_host.get(info.host)
+                if below is not None and below.kind in _BELOW_AIRPLAY:
+                    del self._by_host[info.host]
+                    removed.append(below.uuid)
             # Dasselbe Gerät unter einer anderen IP (mehrere Netze): nur einmal
             for other_key, other in list(self._by_host.items()):
                 if other.uuid == info.uuid and other_key != key:
                     del self._by_host[other_key]
             self._by_host[key] = info
-        if old_uuid:
-            self._on_remove(old_uuid)
+        for uuid in removed:
+            self._on_remove(uuid)
         self._on_add(info)
 
     def _emit_remove(self, uuid: str) -> None:
@@ -431,8 +453,7 @@ class Discovery:
             # Gerät ist aus dem Netz verschwunden (TV aus). Nur entfernen, wenn
             # der Eintrag noch der von uns gemeldete ist – ein zwischenzeitlich
             # höherwertig erkanntes Backend (Cast) bleibt bestehen.
-            uuid = self._airplay_by_service.pop(name, None)
-            if uuid:
+            for uuid in self._airplay_by_service.pop(name, ()):
                 with self._lock:
                     current = next((i for i in self._by_host.values() if i.uuid == uuid), None)
                 if current is not None:
@@ -449,34 +470,35 @@ class Discovery:
         host = addrs[0]
         friendly = name.split("._airplay")[0]
         model = props.get("model", "")
-        # Nicht-LG (Hisense/VIDAA, Samsung, Sony, Apple TV …) -> AirPlay-Backend.
-        # Hat das Gerät zusätzlich einen Cast-Receiver (Android/Google-TV), kommt
-        # der über _googlecast bzw. Host-Dedup ohnehin mit höherem Vorrang.
-        if props.get("manufacturer", "").upper() != "LG":
-            # Lautsprecher (HomePod, Sonos, AV-Receiver …) melden sich hier auch;
-            # sie laufen über _raop._tcp, als Spiegelziel wären sie eine Sackgasse.
-            if not airplay_has_video(props.get("features", "")):
-                return
-            self._airplay_by_service[name] = f"airplay:{host}"
-            self._emit_add(ReceiverInfo(
+        infos: list[ReceiverInfo] = []
+        # LG meldet über _airplay auch seinen webOS- bzw. versteckten Cast-
+        # Receiver auf 8009 (ohne _googlecast-mDNS). Cast bietet Media, YouTube
+        # und HLS-Spiegeln; webOS steuert den TV.
+        if props.get("manufacturer", "").upper() == "LG":
+            if _is_cast_receiver(host):
+                infos.append(ReceiverInfo(
+                    kind="chromecast", uuid=f"cast:{host}", name=friendly,
+                    host=host, port=8009, model=model, raw=None,
+                ))
+            else:
+                infos.append(ReceiverInfo(
+                    kind="webos", uuid=f"webos:{host}", name=friendly,
+                    host=host, port=3001, model=model, raw=None,
+                ))
+        # Fernseher (auch LG, Hisense/VIDAA, Samsung, Sony …) stehen zusätzlich
+        # als AirPlay-Ziel in der Liste, neben einem Cast-Weg desselben Geräts.
+        # Lautsprecher (HomePod, Sonos, AV-Receiver …) melden sich hier auch;
+        # sie laufen über _raop._tcp, als Spiegelziel wären sie eine Sackgasse.
+        if airplay_has_video(props.get("features", "")):
+            infos.append(ReceiverInfo(
                 kind="airplay", uuid=f"airplay:{host}", name=friendly,
                 host=host, port=info.port or 7000, model=model, raw=None,
             ))
+        if not infos:
             return
-        # Viele LG-TVs haben einen versteckten Cast-Receiver auf 8009 (ohne
-        # _googlecast-mDNS). Cast bietet Media + YouTube + HLS-Mirror -> bevorzugen.
-        if _is_cast_receiver(host):
-            self._airplay_by_service[name] = f"cast:{host}"
-            self._emit_add(ReceiverInfo(
-                kind="chromecast", uuid=f"cast:{host}", name=friendly,
-                host=host, port=8009, model=model, raw=None,
-            ))
-        else:
-            self._airplay_by_service[name] = f"webos:{host}"
-            self._emit_add(ReceiverInfo(
-                kind="webos", uuid=f"webos:{host}", name=friendly,
-                host=host, port=3001, model=model, raw=None,
-            ))
+        self._airplay_by_service[name] = tuple(i.uuid for i in infos)
+        for receiver in infos:
+            self._emit_add(receiver)
 
     # -- AirPlay-Lautsprecher (RAOP) -------------------------------------------
     def _raop_change(self, zeroconf, service_type, name, state_change) -> None:  # noqa: ANN001

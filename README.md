@@ -56,6 +56,9 @@ with the code shown on the TV the first time you connect; the pairing is stored,
 this happens only once. Screen mirroring uses the same pairing on these TVs; Apple
 devices ask for a separate one — see [Screen mirroring](#screen-mirroring) below.
 
+A TV that offers both Chromecast (or LG webOS) and AirPlay appears twice under its
+name, once per protocol (“Chromecast · …” and “AirPlay · …”), so you can pick either.
+
 Do not trust what these TVs advertise: the tested Hisense claims AirPlay video and
 refuses every playback request — yet mirroring to it works, with sound. On such a
 set, mirroring is how you get any moving picture there, YouTube included.
