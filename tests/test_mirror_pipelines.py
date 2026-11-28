@@ -52,7 +52,7 @@ def _engine(cls, monkeypatch, module):
     monkeypatch.setattr(module, "h264_encoder_desc", lambda *a: "fakeh264enc")
     engine = cls.__new__(cls)
     engine.receiver = None
-    engine.config = {"mirror_encoder": "auto", "mirror_audio": False}
+    engine.config = {"mirror_encoder": "auto", "mirror_audio": False, "mirror_saturation": 1.1}
     return engine, gst
 
 

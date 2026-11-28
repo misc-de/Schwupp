@@ -521,6 +521,7 @@ class CastService:
             "mirror_fps": GLib.Variant("i", int(value("mirror_fps"))),
             "mirror_audio": GLib.Variant("b", bool(value("mirror_audio"))),
             "mirror_encoder": GLib.Variant("s", str(value("mirror_encoder") or "auto")),
+            "mirror_saturation": GLib.Variant("d", float(value("mirror_saturation"))),
             "encoders": GLib.Variant("as", available_encoders()),
             "resolutions": GLib.Variant("ai", list(RESOLUTIONS)),
         }
@@ -553,6 +554,8 @@ class CastService:
             "mirror_encoder": lambda v: v in ENCODER_CHOICES,
             "mirror_engine": lambda v: engines is not None and v in engines,
             "mirror_airplay_codec": lambda v: v in ("h264", "hevc"),
+            "mirror_saturation": lambda v: (isinstance(v, (int, float))
+                                            and not isinstance(v, bool) and 0.5 <= v <= 2.0),
             **{k: in_range(*r) for k, r in _INT_RANGES.items()},
         }
         check = valid.get(key)

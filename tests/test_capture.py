@@ -104,6 +104,30 @@ def test_v4l2_encoder_sends_sps_pps_with_the_key_frame(monkeypatch):
     assert desc.startswith("videoconvert ! video/x-raw,format=NV12 ! v4l2h264enc ")
 
 
+
+def test_saturation_comes_before_the_encoder_in_i420(fake_elements):
+    """Fernseher zeigten den Plinius-Desktop flau: +10 % Sättigung, in YUV (nur Farbebenen).
+    I420 auch vor v4l2h264enc: in NV12 rechnete videobalance in dessen ungecachten Puffern."""
+    fake_elements("v4l2h264enc")
+    desc = capture.h264_encoder_desc(6000, 30, "v4l2", saturation=1.1)
+    assert desc.startswith("videoconvert ! video/x-raw,format=I420 "
+                           "! videobalance saturation=1.10 ! videoconvert ! "
+                           "video/x-raw,format=NV12 ! v4l2h264enc ")
+    fake_elements("openh264enc")
+    desc = capture.h264_encoder_desc(6000, 30, saturation=0.8)
+    assert desc.startswith("videoconvert ! video/x-raw,format=I420 "
+                           "! videobalance saturation=0.80 ! openh264enc ")
+    # Unverändert: kein zusätzliches Element
+    assert capture.h264_encoder_desc(6000, 30, saturation=1.0).startswith("openh264enc ")
+    assert capture.h264_encoder_desc(6000, 30).startswith("openh264enc ")
+
+
+@pytest.mark.parametrize(("stored", "used"), [
+    (1.1, 1.1), (1, 1.0), ("1.3", 1.3), (5, 2.0), (0.1, 0.5), (None, 1.0), ("viel", 1.0),
+])
+def test_saturation_of_the_configuration(stored, used):
+    assert capture.saturation_of({"mirror_saturation": stored}.get) == used
+
 # -- Auswahlkette -----------------------------------------------------------
 
 def _selector(monkeypatch, *, x11=False, portal=False, wf=False):

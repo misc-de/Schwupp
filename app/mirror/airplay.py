@@ -34,6 +34,7 @@ from .capture import (
     default_monitor_device,
     h264_encoder_desc,
     retime_portal_source,
+    saturation_of,
 )
 from .engine import MirrorEngine, gst_init
 
@@ -191,7 +192,8 @@ class AirplayMirrorEngine(MirrorEngine):
         Gst = gst_init()
         self._Gst = Gst
         width, height = self._size
-        encoder = h264_encoder_desc(bitrate_kbps, fps, str(self.cfg("mirror_encoder") or "auto"))
+        encoder = h264_encoder_desc(bitrate_kbps, fps, str(self.cfg("mirror_encoder") or "auto"),
+                                    saturation_of(self.cfg))
         desc = (
             f"{self._source_desc} ! videoconvert ! videoscale add-borders=true "
             f"! video/x-raw,width={width},height={height},pixel-aspect-ratio=1/1 "

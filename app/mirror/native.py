@@ -35,6 +35,7 @@ from .capture import (
     default_monitor_device,
     h264_encoder_desc,
     retime_portal_source,
+    saturation_of,
 )
 from .cast_streaming import rtcp, rtp
 from .cast_streaming.control import (
@@ -285,7 +286,8 @@ class NativeMirrorEngine(MirrorEngine):
         self._Gst = Gst
 
         encoder = h264_encoder_desc(bitrate // 1000, fps,
-                                    str(self.cfg("mirror_encoder") or "auto"))
+                                    str(self.cfg("mirror_encoder") or "auto"),
+                                    saturation_of(self.cfg))
         src = self._source_desc  # X11 (ximagesrc) oder Wayland (pipewiresrc/wf-recorder)
         desc = (
             f"{src} ! videoconvert ! videoscale add-borders=true "

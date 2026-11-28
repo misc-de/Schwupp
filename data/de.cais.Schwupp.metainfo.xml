@@ -95,6 +95,12 @@
   </branding>
 
   <releases>
+    <release version="0.7.5" date="2026-11-28">
+      <description>
+        <p>Mirrored pictures get 10 % more colour saturation: TVs showed them washed out next to the screen they come from. The setting mirror_saturation (0.5–2.0, per TV too) changes it.</p>
+        <p xml:lang="de">Gespiegelte Bilder bekommen 10 % mehr Farbsättigung: Fernseher zeigten sie flau gegenüber dem Bildschirm, von dem sie kommen. Die Einstellung mirror_saturation (0,5–2,0, auch je Fernseher) ändert das.</p>
+      </description>
+    </release>
     <release version="0.7.4" date="2026-11-28">
       <description>
         <p>A TV that offers Chromecast and AirPlay is listed once per protocol, AirPlay first: mirroring over AirPlay keeps a short delay where the Cast receiver of the same TV often buffers much longer. The delay a Cast receiver actually plays with is written to the log.</p>

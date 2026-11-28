@@ -26,6 +26,9 @@ _DEFAULTS: dict[str, Any] = {
     # H.264-Encoder: "auto" nimmt den ersten verfügbaren (x264enc bevorzugt),
     # sonst "x264" | "openh264" | "vaapi" | "v4l2" erzwingen.
     "mirror_encoder": "auto",
+    # Farbsättigung des gespiegelten Bildes (1.0 = unverändert). Fernseher zeigen es
+    # sonst flau gegenüber dem Bildschirm, von dem es kommt; 0.5–2.0.
+    "mirror_saturation": 1.1,
     # Codec der AirPlay-Spiegelung: "h264" oder "hevc". HEVC verlangt die größte
     # Fläche, die der Empfänger meldet (oft 4K) – manche Geräte zeigen dann nur
     # ein Standbild, siehe docs/MIRRORING.md.
@@ -61,7 +64,7 @@ _DEFAULTS: dict[str, Any] = {
 DEVICE_KEYS = (
     "mirror_engine", "mirror_bitrate_kbps", "mirror_fps",
     "mirror_height", "mirror_target_delay_ms", "mirror_audio", "mirror_encoder",
-    "mirror_airplay_codec", "airplay_video",
+    "mirror_airplay_codec", "airplay_video", "mirror_saturation",
 )
 
 

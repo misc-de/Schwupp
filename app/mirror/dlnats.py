@@ -22,6 +22,7 @@ from .capture import (
     default_monitor_device,
     h264_encoder_desc,
     retime_portal_source,
+    saturation_of,
 )
 from .engine import MirrorEngine, gst_element_exists, gst_init
 
@@ -72,7 +73,8 @@ class DlnaTsMirrorEngine(MirrorEngine):
         self._Gst = Gst
 
         _width, _height, fps, bitrate = self.video_params()
-        encoder = h264_encoder_desc(bitrate, fps, str(self.cfg("mirror_encoder") or "auto"))
+        encoder = h264_encoder_desc(bitrate, fps, str(self.cfg("mirror_encoder") or "auto"),
+                                    saturation_of(self.cfg))
         self._live_url, self._live = self.server.add_live(
             "video/mp2t", client_host=self.receiver.host)
 

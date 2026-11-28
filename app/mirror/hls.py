@@ -24,6 +24,7 @@ from .capture import (
     default_monitor_device,
     h264_encoder_desc,
     retime_portal_source,
+    saturation_of,
 )
 from .engine import MirrorEngine, gst_element_exists, gst_init
 
@@ -75,7 +76,8 @@ class HlsMirrorEngine(MirrorEngine):
 
         self._tmpdir = tempfile.mkdtemp(prefix="schwupp-hls-")
         width, height, fps, bitrate = self.video_params()
-        encoder = h264_encoder_desc(bitrate, fps, str(self.cfg("mirror_encoder") or "auto"))
+        encoder = h264_encoder_desc(bitrate, fps, str(self.cfg("mirror_encoder") or "auto"),
+                                    saturation_of(self.cfg))
         tmp = Path(self._tmpdir)
         # URL gezielt für dieses Gerät bilden (richtiges Interface bei VPN/Docker).
         base_url = self.server.add_hls_dir(str(tmp), client_host=self.receiver.host)

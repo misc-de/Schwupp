@@ -66,11 +66,23 @@ def test_reset_and_forget(service):
     ("cast:tv", "mirror_audio", 1),
     ("cast:tv", "mirror_engine", "nope"),
     ("cast:tv", "mirror_encoder", "nope"),
+    ("cast:tv", "mirror_saturation", 3.0),
+    ("", "mirror_saturation", True),
+    ("", "mirror_saturation", "1.2"),
 ])
 def test_invalid_values_are_refused(service, dev, key, value):
     with pytest.raises(ValueError):
         service.set_setting(dev, key, value)
 
+
+
+def test_saturation_is_a_setting_per_device(service):
+    # Vorgabe +10 %: Fernseher zeigen das gespiegelte Bild sonst flau
+    assert service.get_settings("")["mirror_saturation"].unpack() == 1.1
+    service.set_setting("cast:tv", "mirror_saturation", 1.25)
+    assert service.get_settings("cast:tv")["mirror_saturation"].unpack() == 1.25
+    service.set_setting("", "mirror_saturation", 1)
+    assert service.get_settings("")["mirror_saturation"].unpack() == 1.0
 
 def test_unknown_device(service):
     with pytest.raises(LookupError):

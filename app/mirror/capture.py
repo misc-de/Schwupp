@@ -74,13 +74,40 @@ def available_encoders() -> list[str]:
     return [name for name, (element, _) in _ENCODERS.items() if gst_element_exists(element)]
 
 
-def h264_encoder_desc(bitrate_kbps: int, fps: int, preferred: str = "auto") -> str:
+def color_desc(saturation: float) -> str:
+    """Sättigung vor dem Encoder, mit abschließendem ``! `` – leer bei 1.0. Fernseher
+    zeigen das gespiegelte Bild sonst flau gegenüber dem Telefon (Plinius-Desktop,
+    28.11.2026: +10 %).
+
+    Immer in I420, nie im Format des Encoders: Mit NV12 reichte v4l2h264enc seine
+    ungecachten Puffer bis zu videobalance durch, das darin las und schrieb – 0,6 s je
+    Bild statt 2 ms (MediaTek, gemessen 28.11.2026). In I420 rechnet es im normalen
+    Speicher, die Wandlung des Encoders schreibt dann nur noch hinein. In YUV ändert
+    videobalance nur die Farbebenen."""
+    if abs(saturation - 1.0) < 0.005:
+        return ""
+    return f"videoconvert ! video/x-raw,format=I420 ! videobalance saturation={saturation:.2f} ! "
+
+
+def saturation_of(cfg) -> float:  # noqa: ANN001
+    """``mirror_saturation`` aus der Konfiguration (*cfg*: Schlüssel -> Wert), auf
+    0.5–2.0 begrenzt; ein unbrauchbarer Wert gilt als 1.0."""
+    try:
+        value = float(cfg("mirror_saturation"))
+    except (TypeError, ValueError):
+        return 1.0
+    return min(max(value, 0.5), 2.0)
+
+
+def h264_encoder_desc(bitrate_kbps: int, fps: int, preferred: str = "auto",
+                      saturation: float = 1.0) -> str:
     """GStreamer-Beschreibung des H.264-Encoders (ohne umgebende ``!``).
 
     *preferred* ist ein Schlüssel aus :data:`ENCODER_CHOICES`; ``auto`` nimmt den
     ersten verfügbaren aus der Vorzugsreihenfolge. Ein ausdrücklich gewählter,
     aber nicht (mehr) vorhandener Encoder blockiert die Spiegelung nicht – die
     Kette läuft dann normal weiter. Wirft nur, wenn es gar keinen gibt.
+    *saturation* ≠ 1.0 hebt die Farben davor an (siehe :func:`color_desc`).
     """
     order = list(_ENCODERS)
     if preferred in _ENCODERS:
@@ -88,8 +115,8 @@ def h264_encoder_desc(bitrate_kbps: int, fps: int, preferred: str = "auto") -> s
     for name in order:
         element, template = _ENCODERS[name]
         if gst_element_exists(element):
-            return template.format(bitrate_kbps=bitrate_kbps,
-                                   bitrate_bps=bitrate_kbps * 1000, fps=fps)
+            return color_desc(saturation) + template.format(
+                bitrate_kbps=bitrate_kbps, bitrate_bps=bitrate_kbps * 1000, fps=fps)
     raise RuntimeError(
         "Kein H.264-Encoder gefunden (x264enc, openh264enc, vaapih264enc oder "
         "v4l2h264enc) – bitte gst-plugins-ugly bzw. gst-plugins-bad installieren"
