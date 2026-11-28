@@ -95,6 +95,12 @@
   </branding>
 
   <releases>
+    <release version="0.7.4" date="2026-11-28">
+      <description>
+        <p>A TV that offers Chromecast and AirPlay is listed once per protocol, AirPlay first: mirroring over AirPlay keeps a short delay where the Cast receiver of the same TV often buffers much longer. The delay a Cast receiver actually plays with is written to the log.</p>
+        <p xml:lang="de">Ein Fernseher mit Chromecast und AirPlay steht einmal je Protokoll in der Liste, AirPlay zuerst: Über AirPlay bleibt die Verzögerung beim Spiegeln kurz, wo der Cast-Empfänger desselben Fernsehers oft deutlich länger puffert. Die Verzögerung, mit der ein Cast-Empfänger tatsächlich abspielt, steht im Log.</p>
+      </description>
+    </release>
     <release version="0.7.3" date="2026-11-28">
       <description>
         <p>Mirroring to AirPlay TVs that restart their AirPlay service: more attempts with growing pauses, and a TV that offers PTP without a clock gets NTP straight away next time. While mirroring, the sound plays only on the TV.</p>

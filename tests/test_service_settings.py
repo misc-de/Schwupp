@@ -75,3 +75,24 @@ def test_invalid_values_are_refused(service, dev, key, value):
 def test_unknown_device(service):
     with pytest.raises(LookupError):
         service.get_settings("cast:none")
+
+
+def test_airplay_listed_before_cast_of_the_same_tv(service, monkeypatch):
+    import app.service as service_module
+    monkeypatch.setattr(service_module, "can_mirror", lambda _info: True)
+    for info in (
+        ReceiverInfo(kind="chromecast", uuid="cast:lg", name="Gallery",
+                     host="10.0.0.3", port=8009, model="OLED"),
+        ReceiverInfo(kind="airplay", uuid="airplay:lg", name="Gallery",
+                     host="10.0.0.3", port=7000, model="OLED"),
+    ):
+        service._devices[info.uuid] = info
+    rows = service._property("Devices").unpack()
+    assert [row[0] for row in rows] == ["airplay:lg", "cast:lg", "cast:tv"]
+    for uuid, kind in (("cast:lg", "chromecast"), ("airplay:lg", "airplay")):
+        service.app.config["known_devices"] = {
+            **(service.app.config["known_devices"] or {}),
+            uuid: {"kind": kind, "name": "Gallery", "host": "10.0.0.3"},
+        }
+    known = [row[0] for row in service._property("KnownDevices").unpack()]
+    assert known.index("airplay:lg") < known.index("cast:lg")

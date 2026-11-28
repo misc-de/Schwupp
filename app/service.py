@@ -144,6 +144,13 @@ _KIND_ICON = {"chromecast": "video-display-symbolic", "webos": "tv-symbolic",
               "airplay": "tv-symbolic", "dlna": "tv-symbolic"}
 SPEAKER_ICON = "audio-speakers-symbolic"
 
+
+def _list_order(info: ReceiverInfo) -> tuple[str, int]:
+    """Sortierschlüssel der Geräteliste: nach Name, bei gleichem Namen AirPlay
+    zuerst – beim Spiegeln hält ein AirPlay-Fernseher die vorgegebene Latenz
+    ein, ein Cast-Empfänger desselben Geräts puffert oft deutlich länger."""
+    return info.name.lower(), 0 if info.kind == "airplay" else 1
+
 # So lange wartet ein Verbindungsaufbau auf die PIN vom Fernseher.
 PIN_TIMEOUT_S = 180
 
@@ -357,7 +364,7 @@ class CastService:
             rows = [(info.uuid, info.name, self._describe(info),
                      SPEAKER_ICON if is_speaker(info)
                      else _KIND_ICON.get(info.kind, "video-display-symbolic"))
-                    for info in sorted(self._listed(), key=lambda i: i.name.lower())]
+                    for info in sorted(self._listed(), key=_list_order)]
             return GLib.Variant("a(ssss)", rows)
         if name == "ActiveDevice":
             return GLib.Variant("s", self._active.uuid if self._active else "")
@@ -370,7 +377,7 @@ class CastService:
         if name == "KnownDevices":
             rows = [(info.uuid, info.name, self._describe(info),
                      _KIND_ICON.get(info.kind, "video-display-symbolic"))
-                    for info in sorted(self._known(), key=lambda i: i.name.lower())]
+                    for info in sorted(self._known(), key=_list_order)]
             return GLib.Variant("a(ssss)", rows)
         if name == "DesktopAvailable":
             return GLib.Variant("b", desktop_available())

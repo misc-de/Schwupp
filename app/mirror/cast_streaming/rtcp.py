@@ -5,7 +5,8 @@ einem UDP-Paket), deshalb muss man beim Parsen alle Sub-Pakete durchlaufen.
 Drei Dinge brauchen wir daraus:
 
 * **Cast-NACK** (PT=206, Magic ``CAST``) – welche Pakete erneut zu senden sind.
-  Die ``media_ssrc`` sagt, ob Video oder Audio gemeint ist.
+  Die ``media_ssrc`` sagt, ob Video oder Audio gemeint ist. Im Kopf desselben
+  Feedbacks steht die Verzögerung, mit der der Receiver gerade abspielt.
 * **XR Receiver Reference Time** (PT=207, Blocktyp 4) – die Uhr des Geräts. Ohne
   diese Korrektur erscheinen unsere Frames "aus der Zukunft" und werden am TV
   um den Uhr-Versatz verzögert abgespielt (~0,8 s beim getesteten LG).
@@ -65,6 +66,21 @@ def parse_nacks(d: bytes):
                 o += 4
             return media_ssrc, fields
     return None, None
+
+
+def parse_playout_delay(d: bytes) -> tuple[int, int] | None:
+    """Cast-Feedback -> ``(media_ssrc, Verzögerung in ms)``, sonst None.
+
+    FCI-Kopf: ``CAST``, Frame-ID der Bestätigung (8 Bit), Zahl der Verlustfelder
+    (8 Bit), Wiedergabe-Verzögerung des Receivers in ms (16 Bit). Der Wert kommt
+    mit jedem Feedback, auch ohne Verlust – er zeigt, ob der Receiver das
+    angebotene ``targetDelay`` einhält oder seinen Puffer vergrößert hat.
+    """
+    for pt, off, size in walk(d):
+        if pt == PT_RTPFB and d[off + 12:off + 16] == CAST_MAGIC and size >= 20:
+            media_ssrc = struct.unpack("!I", d[off + 8:off + 12])[0]
+            return media_ssrc, struct.unpack("!H", d[off + 18:off + 20])[0]
+    return None
 
 
 def find_xr_reftime(d: bytes) -> int | None:

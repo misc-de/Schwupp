@@ -8,6 +8,7 @@ from app.mirror.cast_streaming.rtcp import (
     find_xr_reftime,
     ntp_to_unix,
     parse_nacks,
+    parse_playout_delay,
     sender_report,
     unix_to_ntp,
     walk,
@@ -38,9 +39,12 @@ def test_ntp_conversion():
     assert abs(half - 5.5) < 1e-6
 
 
-def _cast_feedback(media_ssrc: int, fields: list[tuple[int, int, int]]) -> bytes:
-    # sender_ssrc, media_ssrc, dann FCI: 'CAST' + 4 Bytes Kopf + je 4 Byte Feld
-    fci = b"CAST" + bytes(4) + b"".join(
+def _cast_feedback(media_ssrc: int, fields: list[tuple[int, int, int]],
+                   delay_ms: int = 0) -> bytes:
+    # sender_ssrc, media_ssrc, dann FCI: 'CAST' + Frame-ID, Feldzahl, Verzögerung
+    # + je 4 Byte Feld
+    head = struct.pack("!BBH", 0, len(fields), delay_ms)
+    fci = b"CAST" + head + b"".join(
         struct.pack("!BHB", frame, packet_id, mask) for frame, packet_id, mask in fields)
     body = struct.pack("!II", 1, media_ssrc) + fci
     body += bytes((4 - len(body) % 4) % 4)
@@ -106,3 +110,18 @@ def test_sender_report_masks_counters_to_32_bit():
     packet = sender_report(1, 0.0, 0x1_0000_0005, 0x1_0000_0007, 0x1_0000_0009)
     rtp_ts, pkts, octs = struct.unpack("!III", packet[16:28])
     assert (rtp_ts, pkts, octs) == (5, 7, 9)
+
+
+def test_parse_playout_delay_reads_the_feedback_head():
+    packet = _rtcp(201, bytes(8)) + _cast_feedback(100001, [(3, 0, 0)], delay_ms=412)
+    assert parse_playout_delay(packet) == (100001, 412)
+
+
+def test_parse_playout_delay_comes_without_losses_too():
+    assert parse_playout_delay(_cast_feedback(100003, [], delay_ms=150)) == (100003, 150)
+
+
+def test_parse_playout_delay_ignores_other_packets():
+    assert parse_playout_delay(_rtcp(201, bytes(8))) is None
+    body = struct.pack("!II", 1, 2) + b"XXXX" + bytes(4)
+    assert parse_playout_delay(_rtcp(206, body)) is None

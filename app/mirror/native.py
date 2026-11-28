@@ -102,6 +102,9 @@ class NativeMirrorEngine(MirrorEngine):
         self._audio = _StreamState(AUDIO_SSRC, AUDIO_PT, AUDIO_CLOCK)
         self._audio_active = False
         self._clock_offset = 0.0
+        self._target_delay = TARGET_DELAY_MS
+        # zuletzt gemeldete Wiedergabe-Verzögerung je Stream (SSRC -> ms)
+        self._playout_delays: dict[int, int] = {}
         self._recovering = False
         self._recover_times: list[float] = []
         self._streams_by_ssrc = {VIDEO_SSRC: self._video, AUDIO_SSRC: self._audio}
@@ -158,6 +161,7 @@ class NativeMirrorEngine(MirrorEngine):
         width, height, fps, bitrate_kbps = self.video_params()
         bitrate = bitrate_kbps * 1000
         target_delay = self.cfg_int("mirror_target_delay_ms", TARGET_DELAY_MS)
+        self._target_delay = target_delay
 
         want_audio = bool(self.cfg("mirror_audio")) and self._audio_available()
         offer_video = video_stream(
@@ -220,11 +224,28 @@ class NativeMirrorEngine(MirrorEngine):
                 off = rtcp.ntp_to_unix(rn) - time.time()
                 c = self._clock_offset
                 self._clock_offset = off if c == 0.0 else c * 0.85 + off * 0.15
+            delay = rtcp.parse_playout_delay(d)
+            if delay is not None:
+                self._note_playout_delay(*delay)
             media_ssrc, fields = rtcp.parse_nacks(d)
             if not fields:
                 continue
             stream = self._streams_by_ssrc.get(media_ssrc, self._video)
             self._retransmit(stream, fields)
+
+    def _note_playout_delay(self, media_ssrc: int, delay_ms: int) -> None:
+        """Ins Journal, sobald der Receiver eine (neue) Verzögerung meldet.
+
+        Gegen das angebotene ``targetDelay`` gelesen zeigt das, ob die
+        Verzögerung am Fernseher aus seinem Puffer kommt.
+        """
+        if self._playout_delays.get(media_ssrc) == delay_ms:
+            return
+        self._playout_delays[media_ssrc] = delay_ms
+        kind = "Ton" if media_ssrc == AUDIO_SSRC else "Bild"
+        print(f"[native] Receiver spielt {kind} mit {delay_ms} ms Verzögerung ab "
+              f"(angeboten {self._target_delay} ms, Uhrversatz "
+              f"{self._clock_offset * 1000:+.0f} ms)")
 
     def _retransmit(self, stream: _StreamState, fields) -> None:  # noqa: ANN001
         for f8, pid, mask in fields:
