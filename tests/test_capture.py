@@ -122,6 +122,25 @@ def test_saturation_comes_before_the_encoder_in_i420(fake_elements):
     assert capture.h264_encoder_desc(6000, 30).startswith("openh264enc ")
 
 
+def test_full_range_reaches_the_encoder(fake_elements):
+    """AirPlay: 0–255 wie ein iPhone, bis in die Caps vor dem Encoder (sonst wandelt dessen
+    videoconvert zurück in 16–235)."""
+    fake_elements("v4l2h264enc")
+    desc = capture.h264_encoder_desc(6000, 30, "v4l2", full_range=True)
+    assert desc.startswith("videoconvert ! video/x-raw,format=I420,colorimetry=1:3:5:1 "
+                           "! videoconvert ! video/x-raw,format=NV12,colorimetry=1:3:5:1 "
+                           "! v4l2h264enc ")
+    desc = capture.h264_encoder_desc(6000, 30, "v4l2", saturation=1.1, full_range=True)
+    assert desc.startswith("videoconvert ! video/x-raw,format=I420,colorimetry=1:3:5:1 "
+                           "! videobalance saturation=1.10 ! videoconvert ! "
+                           "video/x-raw,format=NV12,colorimetry=1:3:5:1 ! v4l2h264enc ")
+    fake_elements("x264enc")
+    assert capture.h264_encoder_desc(6000, 30, full_range=True).startswith(
+        "videoconvert ! video/x-raw,format=I420,colorimetry=1:3:5:1 ! x264enc ")
+    # Ohne bleibt alles im begrenzten Bereich
+    assert "colorimetry" not in capture.h264_encoder_desc(6000, 30, "v4l2")
+
+
 @pytest.mark.parametrize(("stored", "used"), [
     (1.1, 1.1), (1, 1.0), ("1.3", 1.3), (5, 2.0), (0.1, 0.5), (None, 1.0), ("viel", 1.0),
 ])

@@ -142,6 +142,111 @@ def test_packetizer_waits_for_a_keyframe_and_resends_changed_parameters():
         h264.avcc_config(b"\x67", PPS)
 
 
+# Echtes SPS von MediaTeks Encoder (Plinius, 1280×720, 29.11.2026): VUI mit Signaltyp,
+# BT.709, immer begrenzter Bereich – auch wenn die Bilder in 0–255 kommen.
+MTK_SPS = bytes.fromhex("674280288d6805005ba6a0202020f1426a")
+
+
+def _sps_with(vui: str) -> bytes:
+    """MTK_SPS bis vor vui_parameters_present_flag, dann *vui* (Bits) und Abschluss."""
+    rbsp = h264._unescape(MTK_SPS)
+    r = h264._Bits(rbsp[1:])
+    h264._skip_to_vui_flag(r)
+    bits = h264._bits_of(rbsp[1:], 0, r.pos) + vui + "1"
+    bits += "0" * (-len(bits) % 8)
+    return MTK_SPS[:1] + h264._escape(bytes(int(bits[i:i + 8], 2)
+                                             for i in range(0, len(bits), 8)))
+
+
+def _signal_type(sps: bytes) -> tuple[int, int, tuple[int, ...]]:
+    """(video_format, video_full_range_flag, Farbangabe) aus einem SPS mit VUI."""
+    r = h264._Bits(h264._unescape(sps)[1:])
+    h264._skip_to_vui_flag(r)
+    assert r.u(1)
+    if r.u(1) and r.u(8) == 255:
+        r.u(32)
+    if r.u(1):
+        r.u(1)
+    assert r.u(1)
+    video_format, full = r.u(3), r.u(1)
+    colour = (r.u(8), r.u(8), r.u(8)) if r.u(1) else ()
+    return video_format, full, colour
+
+
+def test_full_range_flips_exactly_the_flag_of_the_mediatek_sps():
+    """Geprüft mit ffprobe: color_range tv → pc, Bild dekodiert unverändert."""
+    full = h264.with_full_range(MTK_SPS)
+    assert full == bytes.fromhex("674280288d6805005ba6e0202020f1426a")
+    assert _signal_type(MTK_SPS) == (5, 0, (1, 1, 1))
+    assert _signal_type(full) == (5, 1, (1, 1, 1))
+    assert h264.with_full_range(full) == full          # schon voll: bleibt
+
+
+def test_full_range_is_added_where_the_sps_says_nothing():
+    no_vui = _sps_with("0")
+    assert _signal_type(h264.with_full_range(no_vui)) == (5, 1, ())
+    # Seitenverhältnis 255 (4:3), Overscan, Zeitangabe bleiben; Signaltyp kommt dazu.
+    # Die Nullen der Zeitangabe verlangen Emulationsschutz, vorher wie nachher.
+    timing = "1" + format(1, "032b") + format(60, "032b") + "1"
+    vui = ("1" + "1" + format(255, "08b") + format(4, "016b") + format(3, "016b")
+           + "1" + "0" + "0" + "0" + timing + "000" + "0")
+    sar = _sps_with(vui)
+    assert b"\x00\x00\x03" in sar
+    full = h264.with_full_range(sar)
+    assert b"\x00\x00\x03" in full
+    assert _signal_type(full) == (5, 1, ())
+    r = h264._Bits(h264._unescape(full)[1:])
+    h264._skip_to_vui_flag(r)
+    assert (r.u(1), r.u(1), r.u(8), r.u(16), r.u(16)) == (1, 1, 255, 4, 3)
+    assert (r.u(1), r.u(1)) == (1, 0)                   # Overscan
+    r.u(1 + 3 + 1 + 1)                                  # Signaltyp
+    assert r.u(1) == 0                                   # Chroma-Lage
+    assert (r.u(1), r.u(32), r.u(32), r.u(1)) == (1, 1, 60, 1)
+
+
+def test_high_profile_sps_with_scaling_lists_is_read_to_the_end():
+    """High-Profil mit Skalierungslisten (eine eigene, eine Standard, sechs fehlen), sonst
+    wie MTK_SPS; ffprobe liest es als High, BT.709, tv – nach dem Umschreiben pc."""
+    sps = bytes.fromhex("67648028ad843fffc2200d6805005ba6a0202020f1426a")
+    assert _signal_type(sps) == (5, 0, (1, 1, 1))
+    assert _signal_type(h264.with_full_range(sps)) == (5, 1, (1, 1, 1))
+
+
+def test_rare_sps_fields_are_read_to_the_end():
+    """4:4:4, POC-Typ 1 mit zwei Zyklen, Halbbilder, Beschnitt, ohne VUI – Felder und
+    Ergebnis mit ffmpegs trace_headers nachgelesen."""
+    sps = bytes.fromhex("67f4001e91942a666c140bbf2a")
+    full = h264.with_full_range(sps)
+    assert full == bytes.fromhex("67f4001e91942a666c140bbf2cd808")
+    assert _signal_type(full) == (5, 1, ())
+
+
+def test_an_sps_without_its_stop_bit_is_passed_on_unchanged():
+    rbsp = h264._unescape(MTK_SPS)
+    r = h264._Bits(rbsp[1:])
+    h264._skip_to_vui_flag(r)
+    bits = h264._bits_of(rbsp[1:], 0, r.pos)
+    bits += "0" * (8 - len(bits) % 8 + 8)
+    cut = MTK_SPS[:1] + bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+    assert h264.with_full_range(cut) == cut
+
+
+@pytest.mark.parametrize("broken", [b"\x67", b"\x67\x42\x80", b"\x67" + b"\x00" * 8,
+                                    b"\x67\x42\x80\x28\xff"])
+def test_an_unreadable_sps_is_passed_on_unchanged(broken):
+    assert h264.with_full_range(broken) == broken
+
+
+def test_packetizer_marks_the_sps_as_full_range_when_asked():
+    au = b"\x00\x00\x01" + MTK_SPS + b"\x00\x00\x01" + PPS + b"\x00\x00\x01\x65\x88"
+    plain, full = h264.Packetizer(), h264.Packetizer(full_range=True)
+    plain.packetize(au)
+    full.packetize(au)
+    assert plain.sps == MTK_SPS
+    assert full.sps == h264.with_full_range(MTK_SPS)
+    assert session.VIDEO_FULL_RANGE                      # die Sitzung spiegelt voll
+
+
 # -- Zeit -----------------------------------------------------------------------
 
 def test_ntp_reply_echoes_the_request_and_ignores_anything_else():

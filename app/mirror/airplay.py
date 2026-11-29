@@ -27,7 +27,7 @@ import threading
 import time
 
 from .airplay_stream import hap
-from .airplay_stream.session import MirrorSession, PtpUnavailable, boot_ns
+from .airplay_stream.session import VIDEO_FULL_RANGE, MirrorSession, PtpUnavailable, boot_ns
 from .capture import (
     TV_SINK,
     audio_source_desc,
@@ -193,7 +193,7 @@ class AirplayMirrorEngine(MirrorEngine):
         self._Gst = Gst
         width, height = self._size
         encoder = h264_encoder_desc(bitrate_kbps, fps, str(self.cfg("mirror_encoder") or "auto"),
-                                    saturation_of(self.cfg))
+                                    saturation_of(self.cfg), full_range=VIDEO_FULL_RANGE)
         desc = (
             f"{self._source_desc} ! videoconvert ! videoscale add-borders=true "
             f"! video/x-raw,width={width},height={height},pixel-aspect-ratio=1/1 "

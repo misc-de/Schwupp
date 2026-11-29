@@ -44,6 +44,10 @@ from .audio import FEATURE_RFC2198, AudioSender, receiver_takes_alac
 from .h264 import Packetizer
 from .rtsp import RtspClient, RtspError, StatusError
 
+# Bilder im vollen Bereich (0–255), wie ein iPhone spiegelt; die AirPlay-Engine kodiert
+# danach, das SPS trägt die passende Kennung (h264.with_full_range).
+VIDEO_FULL_RANGE = True
+
 SOURCE_VERSION = "980.71.1"
 DEFAULT_PORT = 7000
 NTP_EPOCH_OFFSET = 2208988800          # 1900 -> 1970
@@ -352,7 +356,7 @@ class MirrorSession:
         self._aead: ChaCha20Poly1305 | None = None
         self._nonce = 0
         self._last_ts = 0
-        self._packetizer = Packetizer()
+        self._packetizer = Packetizer(full_range=VIDEO_FULL_RANGE)
         self._first_frame = threading.Event()
         self._closing = threading.Event()
         self._failed = False
@@ -923,7 +927,7 @@ class MirrorSession:
 
     def restart_video(self) -> None:
         """Neuer Encoder: wieder auf ein Schlüsselbild warten, SPS/PPS neu senden."""
-        self._packetizer = Packetizer()
+        self._packetizer = Packetizer(full_range=VIDEO_FULL_RANGE)
 
     def send_access_unit(self, annexb: bytes, local_ns: int | None = None) -> bool:
         """Schickt eine kodierte Zugriffseinheit. False = (noch) nicht gesendet."""

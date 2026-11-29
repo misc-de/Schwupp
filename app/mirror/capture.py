@@ -57,7 +57,7 @@ _ENCODERS: dict[str, tuple[str, str]] = {
     # Level 1.0, ein Wert für 176×144 (GStreamer handelt das Level aus, ein
     # h264_level in extra-controls überschreibt es nicht).
     "v4l2": ("v4l2h264enc",
-             "videoconvert ! video/x-raw,format=NV12 ! "
+             "videoconvert ! video/x-raw,format=NV12{range} ! "
              "v4l2h264enc extra-controls=\"controls,video_bitrate={bitrate_bps},"
              "h264_i_frame_period={fps},sequence_header_mode=0\" "
              "! capsfilter caps=video/x-h264,level=(string)4"),
@@ -74,19 +74,30 @@ def available_encoders() -> list[str]:
     return [name for name, (element, _) in _ENCODERS.items() if gst_element_exists(element)]
 
 
-def color_desc(saturation: float) -> str:
-    """Sättigung vor dem Encoder, mit abschließendem ``! `` – leer bei 1.0. Fernseher
-    zeigen das gespiegelte Bild sonst flau gegenüber dem Telefon (Plinius-Desktop,
-    28.11.2026: +10 %).
+# Voller Bereich (0–255) in BT.709 als GStreamer-Colorimetry: range:matrix:transfer:primaries
+FULL_RANGE_COLORIMETRY = "1:3:5:1"
+
+
+def color_desc(saturation: float, full_range: bool = False) -> str:
+    """Sättigung und Bereich vor dem Encoder, mit abschließendem ``! `` – leer bei 1.0
+    im begrenzten Bereich. Fernseher zeigen das gespiegelte Bild sonst flau gegenüber
+    dem Telefon (Plinius-Desktop, 28.11.2026: +10 %).
 
     Immer in I420, nie im Format des Encoders: Mit NV12 reichte v4l2h264enc seine
     ungecachten Puffer bis zu videobalance durch, das darin las und schrieb – 0,6 s je
     Bild statt 2 ms (MediaTek, gemessen 28.11.2026). In I420 rechnet es im normalen
     Speicher, die Wandlung des Encoders schreibt dann nur noch hinein. In YUV ändert
-    videobalance nur die Farbebenen."""
+    videobalance nur die Farbebenen.
+
+    *full_range*: Werte 0–255 statt 16–235, wie ein iPhone per AirPlay spiegelt.
+    Fernseher, die das voraussetzen, zeigen den begrenzten Bereich mit grauem
+    Schwarz und gedämpftem Weiß (LG, 29.11.2026)."""
+    caps = "video/x-raw,format=I420"
+    if full_range:
+        caps += f",colorimetry={FULL_RANGE_COLORIMETRY}"
     if abs(saturation - 1.0) < 0.005:
-        return ""
-    return f"videoconvert ! video/x-raw,format=I420 ! videobalance saturation={saturation:.2f} ! "
+        return f"videoconvert ! {caps} ! " if full_range else ""
+    return f"videoconvert ! {caps} ! videobalance saturation={saturation:.2f} ! "
 
 
 def saturation_of(cfg) -> float:  # noqa: ANN001
@@ -100,14 +111,16 @@ def saturation_of(cfg) -> float:  # noqa: ANN001
 
 
 def h264_encoder_desc(bitrate_kbps: int, fps: int, preferred: str = "auto",
-                      saturation: float = 1.0) -> str:
+                      saturation: float = 1.0, full_range: bool = False) -> str:
     """GStreamer-Beschreibung des H.264-Encoders (ohne umgebende ``!``).
 
     *preferred* ist ein Schlüssel aus :data:`ENCODER_CHOICES`; ``auto`` nimmt den
     ersten verfügbaren aus der Vorzugsreihenfolge. Ein ausdrücklich gewählter,
     aber nicht (mehr) vorhandener Encoder blockiert die Spiegelung nicht – die
     Kette läuft dann normal weiter. Wirft nur, wenn es gar keinen gibt.
-    *saturation* ≠ 1.0 hebt die Farben davor an (siehe :func:`color_desc`).
+    *saturation* ≠ 1.0 hebt die Farben davor an, *full_range* kodiert in 0–255 (siehe
+    :func:`color_desc`). Die Kennung im Strom setzt nicht jeder Encoder danach –
+    MediaTeks schreibt immer den begrenzten Bereich, das SPS muss der Sender anpassen.
     """
     order = list(_ENCODERS)
     if preferred in _ENCODERS:
@@ -115,8 +128,10 @@ def h264_encoder_desc(bitrate_kbps: int, fps: int, preferred: str = "auto",
     for name in order:
         element, template = _ENCODERS[name]
         if gst_element_exists(element):
-            return color_desc(saturation) + template.format(
-                bitrate_kbps=bitrate_kbps, bitrate_bps=bitrate_kbps * 1000, fps=fps)
+            colorimetry = f",colorimetry={FULL_RANGE_COLORIMETRY}" if full_range else ""
+            return color_desc(saturation, full_range) + template.format(
+                bitrate_kbps=bitrate_kbps, bitrate_bps=bitrate_kbps * 1000, fps=fps,
+                range=colorimetry)
     raise RuntimeError(
         "Kein H.264-Encoder gefunden (x264enc, openh264enc, vaapih264enc oder "
         "v4l2h264enc) – bitte gst-plugins-ugly bzw. gst-plugins-bad installieren"

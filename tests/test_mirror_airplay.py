@@ -238,8 +238,25 @@ class _Gst:
 def _with_gst(engine, monkeypatch):
     gst = _Gst()
     monkeypatch.setattr(airplay, "gst_init", lambda: gst)
-    monkeypatch.setattr(airplay, "h264_encoder_desc", lambda *a: "fakeh264enc")
+    calls = []
+
+    def encoder(*args, **kwargs):
+        calls.append(kwargs)
+        return "fakeh264enc"
+
+    monkeypatch.setattr(airplay, "h264_encoder_desc", encoder)
+    gst.encoder_calls = calls
     return gst
+
+
+def test_the_encoder_works_in_the_full_range_like_an_iphone(monkeypatch):
+    """Am LG kam das Schwarz des Desktops grau an: AirPlay-Empfänger erwarten 0–255."""
+    engine, _ = _engine()
+    gst = _with_gst(engine, monkeypatch)
+    engine._source_desc = "pipewiresrc fd=3 path=4"
+    engine._size = (1920, 1080)
+    engine._launch_encoder(30, 6000)
+    assert gst.encoder_calls == [{"full_range": True}]
 
 
 def test_encoder_output_is_whole_frames_without_a_preroll(monkeypatch):
