@@ -14,6 +14,7 @@ import pytest
 from _airplay_receiver import FakeReceiver, wait_for
 
 from app.mirror.airplay_stream import audio, session
+from app.mirror.airplay_stream import eld as eld_mod
 from app.mirror.airplay_stream.audio import (
     FRAME_BYTES,
     FRAME_SAMPLES,
@@ -26,6 +27,7 @@ from app.mirror.airplay_stream.audio import (
 )
 from app.mirror.airplay_stream.session import MirrorSession
 
+REAL_ELD_AVAILABLE = eld_mod.available          # vor dem Austausch in der Vorgabe-Fixture
 KEY = bytes(i * 3 for i in range(32))
 PCM = bytes(((i * 7919 + 13) % 256) for i in range(FRAME_BYTES))
 
@@ -136,6 +138,8 @@ IDR = (b"\x00\x00\x00\x01\x67\x42\xc0\x1e\x95\xa0\x00\x00\x01\x68\xce\x3c\x80"
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
+    # ALAC-Weg als Vorgabe; die AAC-ELD-Tests schalten den Encoder selbst ein
+    monkeypatch.setattr(session.eld, "available", lambda: False)
     monkeypatch.setattr(session, "_HEARTBEAT_INTERVAL", 0.05)
     monkeypatch.setattr(session, "_FEEDBACK_INTERVAL", 0.05)
     monkeypatch.setattr(audio, "SYNC_INTERVAL", 0.05)
@@ -234,9 +238,9 @@ def test_ptp_sessions_announce_sound_on_the_receivers_timeline():
 
 @pytest.mark.parametrize("knobs, features", [
     ({"no_audio_ports": True}, FakeReceiver.LEGACY_FEATURES),
-    ({}, (FakeReceiver.LEGACY_FEATURES & ~(1 << 19)) | (1 << 21)),     # nur AAC-ELD
+    ({}, (FakeReceiver.LEGACY_FEATURES & ~(1 << 19)) | (1 << 21)),     # nur AAC-ELD, ohne fdk
 ])
-def test_without_ports_or_alac_mirroring_stays_silent(knobs, features):
+def test_without_ports_or_a_common_format_mirroring_stays_silent(knobs, features):
     rx = FakeReceiver(features=features, **knobs)
     s = _mirror(rx)
     try:
@@ -280,3 +284,237 @@ def test_a_closed_sender_sends_nothing_more():
     assert sender.frames_sent == 0
     sender._send(alac_verbatim(PCM), 0)                # Socket zu: still verworfen
     assert sender.frames_sent == 0
+
+
+# -- Formatwahl -------------------------------------------------------------------
+
+ALL_FORMATS = (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21)     # wie LG/Roku (AirPlay 377.40)
+
+
+@pytest.mark.parametrize("info, features, eld_ok, expected", [
+    ({}, 0, True, audio.ALAC),                                        # keine Angabe
+    ({}, ALL_FORMATS, True, audio.AAC_ELD),                           # LG: ELD bevorzugt
+    ({}, ALL_FORMATS, False, audio.ALAC),                             # ohne libfdk-aac
+    ({}, 1 << 21, False, None),                                       # nur ELD, ohne fdk
+    ({}, 1 << 18, True, None),                                        # nur PCM
+    ({"supportedFormats": {"screenStream": 0x40000}}, ALL_FORMATS, True, audio.ALAC),
+    ({"supportedFormats": {"screenStream": 0x1440800}}, 0, True, audio.AAC_ELD),
+    ({"supportedFormats": {"screenStream": "x"}}, 1 << 21, True, audio.ALAC),
+])
+def test_codec_choice(info, features, eld_ok, expected):
+    assert audio.choose_codec(info, features, eld_ok) == expected
+
+
+def test_screen_formats_from_feature_bits():
+    assert audio.screen_formats({}, ALL_FORMATS) == 0x1440800
+
+
+# -- AAC-ELD ----------------------------------------------------------------------
+
+needs_fdk = pytest.mark.skipif(not REAL_ELD_AVAILABLE(), reason="libfdk-aac fehlt")
+
+
+def _tone(frames: int, start: int = 0) -> bytes:
+    import math
+    values = (int(9000 * math.sin(2 * math.pi * 440 * (start + i) / 44100))
+              for i in range(frames))
+    return b"".join(struct.pack("<hh", v, -v) for v in values)
+
+
+def _eld_decode(config: bytes, units: list[bytes]) -> list[bytes]:
+    """Dekodiert rohe AAC-ELD-Access-Units mit dem FDK-Decoder (wie ein Empfänger)."""
+    import ctypes
+
+    lib = ctypes.CDLL("libfdk-aac.so.2")
+    lib.aacDecoder_Open.restype = ctypes.c_void_p
+    lib.aacDecoder_Open.argtypes = [ctypes.c_int, ctypes.c_uint]
+    lib.aacDecoder_ConfigRaw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_char_p),
+                                         ctypes.POINTER(ctypes.c_uint)]
+    lib.aacDecoder_Fill.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_char_p),
+                                    ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
+    lib.aacDecoder_DecodeFrame.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                           ctypes.c_uint]
+    lib.aacDecoder_Close.argtypes = [ctypes.c_void_p]
+    dec = lib.aacDecoder_Open(0, 1)                                    # TT_MP4_RAW
+    try:
+        conf = ctypes.c_char_p(config)
+        assert lib.aacDecoder_ConfigRaw(dec, ctypes.byref(conf),
+                                        ctypes.byref(ctypes.c_uint(len(config)))) == 0
+        out = (ctypes.c_short * 4096)()
+        pcm = []
+        for unit in units:
+            buf = ctypes.c_char_p(unit)
+            left = ctypes.c_uint(len(unit))
+            assert lib.aacDecoder_Fill(dec, ctypes.byref(buf),
+                                       ctypes.byref(ctypes.c_uint(len(unit))),
+                                       ctypes.byref(left)) == 0
+            assert lib.aacDecoder_DecodeFrame(dec, out, 4096, 0) == 0
+            pcm.append(bytes(out)[:audio.AAC_ELD.spf * 4])
+        return pcm
+    finally:
+        lib.aacDecoder_Close(dec)
+
+
+@needs_fdk
+def test_eld_encoder_makes_decodable_frames():
+    from app.mirror.airplay_stream import eld
+
+    assert REAL_ELD_AVAILABLE()
+    enc = eld.EldEncoder()
+    try:
+        assert enc.config[:2] == bytes.fromhex("f8e8")        # AOT 39 (ELD), 44,1 kHz
+        units = [enc.encode(_tone(480, n * 480)) for n in range(20)]
+    finally:
+        enc.close()
+    assert all(100 < len(u) < 600 for u in units)             # ≈ 256 kbit/s
+    pcm = _eld_decode(enc.config, units)
+    peak = max(abs(v) for v in struct.unpack(f"<{480 * 2}h", pcm[-1]))
+    assert 7000 < peak < 11000                                 # der Ton kommt wieder heraus
+    assert enc.encode(_tone(480)) == b""                       # geschlossen: nichts mehr
+    with pytest.raises(ValueError):
+        enc.encode(b"\0" * 10)
+
+
+def test_eld_without_library(monkeypatch):
+    from app.mirror.airplay_stream import eld
+
+    monkeypatch.setattr(eld, "_lib", False)
+    with pytest.raises(eld.EldError):
+        eld.EldEncoder()
+    assert not REAL_ELD_AVAILABLE()
+
+
+@needs_fdk
+def test_lg_like_receivers_get_aac_eld(monkeypatch):
+
+    monkeypatch.setattr(session.eld, "available", lambda: True)
+    rx = FakeReceiver(features=FakeReceiver.LEGACY_FEATURES | ALL_FORMATS)
+    s = _mirror(rx)
+    try:
+        assert s.audio is not None and s.audio.codec == audio.AAC_ELD
+        assert s.send_access_unit(IDR)
+        s.send_audio(_tone(480 * 3 + 100))
+        assert wait_for(lambda: len(rx.audio_frames) == 3)
+    finally:
+        s.close()
+        rx.close()
+    descriptor = next(r for r in rx.setups if r.get("streams")
+                      and r["streams"][0]["type"] == 96)["streams"][0]
+    assert (descriptor["ct"], descriptor["spf"], descriptor["audioFormat"]) == (8, 480, 0x1000000)
+    assert [(seq, rtp) for _pt, seq, rtp, _f in rx.audio_frames] == [(1, 480), (2, 960), (3, 1440)]
+    pcm = _eld_decode(bytes.fromhex("f8e85000"), [f for *_x, f in rx.audio_frames])
+    assert len(pcm) == 3
+    assert s._encoder.encode(_tone(480)) == b""                # mit der Sitzung geschlossen
+
+
+def test_empty_encoder_output_keeps_the_clock_running():
+    sent = []
+
+    class Sock:
+        def sendto(self, packet, addr):
+            sent.append(packet)
+
+        def close(self):
+            pass
+
+    outputs = iter([b"", b"x" * 10])
+    sender = audio.AudioSender(Sock(), Sock(), ("h", 1), ("h", 2), KEY, latency_samples=0,
+                               rfc2198=False, timing="NTP", clock=lambda _n: (0, 0),
+                               now=lambda: 0, codec=audio.AAC_ELD,
+                               encode=lambda _pcm: next(outputs))
+    sender.push(_tone(960))
+    data = [p for p in sent if p[1] == audio.PT_DATA]
+    assert len(data) == 1 and struct.unpack(">I", data[0][4:8])[0] == 960
+
+
+def test_eld_unavailable_during_setup_leaves_mirroring_silent(monkeypatch):
+    from app.mirror.airplay_stream import eld
+
+    monkeypatch.setattr(session.eld, "available", lambda: True)
+
+    def broken():
+        raise eld.EldError("kaputt")
+
+    monkeypatch.setattr(session.eld, "EldEncoder", broken)
+    rx = FakeReceiver(features=FakeReceiver.LEGACY_FEATURES | ALL_FORMATS)
+    s = _mirror(rx)
+    try:
+        assert s.audio is None
+        assert s.send_access_unit(IDR)
+    finally:
+        s.close()
+        rx.close()
+
+
+class _FakeFdk:
+    """Steht für libfdk-aac, um jede Fehlerantwort durchzuspielen."""
+
+    def __init__(self, **fail):
+        self.fail = fail
+        self.closed = 0
+
+    def aacEncOpen(self, handle, _mods, _channels):  # noqa: N802
+        if self.fail.get("open"):
+            return 0x20
+        handle._obj.value = 1
+        return 0
+
+    def aacEncoder_SetParam(self, _h, param, _value):  # noqa: N802
+        return 0x30 if self.fail.get("param") == param else 0
+
+    def aacEncInfo(self, _h, info):  # noqa: N802
+        if self.fail.get("info"):
+            return 0x40
+        info._obj.head[4] = self.fail.get("frame", 480)
+        return 0
+
+    def aacEncEncode(self, _h, in_desc, _out, _args, out_args):  # noqa: N802
+        if in_desc is None:
+            return 0x60 if self.fail.get("init") else 0
+        if self.fail.get("encode"):
+            return 0x80
+        out_args._obj.numOutBytes = self.fail.get("size", 4)
+        return 0
+
+    def aacEncClose(self, handle):  # noqa: N802
+        self.closed += 1
+        handle._obj.value = None
+        return 0
+
+
+@pytest.mark.parametrize("fail", [{"open": True}, {"param": 0x0100}, {"init": True},
+                                  {"info": True}, {"frame": 512}])
+def test_eld_encoder_refuses_unusable_setups(monkeypatch, fail):
+    from app.mirror.airplay_stream import eld
+
+    fake = _FakeFdk(**fail)
+    monkeypatch.setattr(eld, "_lib", fake)
+    with pytest.raises(eld.EldError):
+        eld.EldEncoder()
+    assert fake.closed == (0 if "open" in fail else 1)
+
+
+@pytest.mark.parametrize("fail", [{"encode": True}, {"size": -1}, {"size": 99999}])
+def test_eld_encoder_reports_broken_frames(monkeypatch, fail):
+    from app.mirror.airplay_stream import eld
+
+    monkeypatch.setattr(eld, "_lib", _FakeFdk(**fail))
+    enc = eld.EldEncoder()
+    with pytest.raises(eld.EldError):
+        enc.encode(_tone(480))
+
+
+def test_eld_library_lookup(monkeypatch):
+    from app.mirror.airplay_stream import eld
+
+    tried = []
+
+    def cdll(name):
+        tried.append(name)
+        raise OSError(name)
+
+    monkeypatch.setattr(eld, "_lib", None)
+    monkeypatch.setattr(eld.ctypes, "CDLL", cdll)
+    monkeypatch.setattr(eld.ctypes.util, "find_library", lambda _n: "libfdk-aac.so.9")
+    assert eld._library() is None
+    assert tried == [*eld._LIBRARY_NAMES, "libfdk-aac.so.9"]

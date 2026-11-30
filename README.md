@@ -76,7 +76,9 @@ Mirror your desktop to the TV. (Curious how it works? See
 
 On **AirPlay TVs** Schwupp speaks the AirPlay mirroring protocol itself, with
 the same screen capture and hardware encoder as for Cast — on a phone that means
-no software encoding — and the system sound as lossless ALAC. Apple TVs and Macs
+no software encoding — and the system sound as AAC-ELD, as an iPhone sends it
+(with libfdk-aac; TVs such as LG take ALAC but stay silent with it), or else as
+lossless ALAC. Apple TVs and Macs
 require FairPlay and therefore need [doubletake](https://github.com/omarroth/doubletake)
 (the Flatpak bundles it; pick “AirPlay (doubletake)” for that device in the settings).
 
@@ -258,6 +260,7 @@ Schwupp stands on the shoulders of these projects:
 | [GStreamer](https://gstreamer.freedesktop.org/) | screen capture & H.264 encoding | LGPL |
 | [PipeWire](https://pipewire.org/) · [xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal) | Wayland screen capture (ScreenCast portal) | MIT / LGPL-2.1 |
 | [x264](https://www.videolan.org/developers/x264.html) · [OpenH264](https://github.com/cisco/openh264) | H.264 encoders used through GStreamer / wf-recorder | GPL-2.0 / BSD-2-Clause |
+| [libfdk-aac](https://github.com/mstorsjo/fdk-aac) | optional AAC-ELD encoder for the sound of AirPlay mirroring, loaded at run time | Fraunhofer FDK AAC licence |
 | [doubletake](https://github.com/omarroth/doubletake) | optional AirPlay mirroring to FairPlay devices; its findings showed which way TVs without FairPlay accept | LGPL-3.0 |
 | [wf-recorder](https://github.com/ammen99/wf-recorder) | Wayland capture where no screen-cast portal exists | MIT |
 | [LAME](https://lame.sourceforge.io/) | MP3 encoding of the sound for speakers (through GStreamer) | LGPL-2.0 |

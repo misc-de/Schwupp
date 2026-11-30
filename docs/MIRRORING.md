@@ -262,7 +262,7 @@ Geräte, die FairPlay verlangen.
    `Control-Salt`/`Control-Write-…`/`Control-Read-…`).
 4. `SETUP` der Sitzung zuerst; antwortet der Empfänger mit 455 (oder 400/405/
    406/415/501), kommt die ältere Reihenfolge, in der der Ton-Stream die
-   Sitzung anlegt. Der Ton-Stream (Typ 96, ALAC) verlangt über den
+   Sitzung anlegt. Der Ton-Stream (Typ 96, AAC-ELD oder ALAC) verlangt über den
    verschlüsselten Kanal einen eigenen 32-Byte-Schlüssel (`shk`); ohne Ton
    bleibt er ein Platzhalter ohne Pakete, den die Empfänger trotzdem erwarten.
 5. Video-`SETUP` (Typ 110) → `dataPort`, TCP dorthin, `RECORD`.
@@ -279,11 +279,17 @@ Geräte, die FairPlay verlangen.
 ### Ton
 
 - Der Monitor der Standard-Ausgabe (bzw. der TV-Ausgabe des Desktops) als
-  S16LE, 44,1 kHz, Stereo; je 352 Abtastwerte ein ALAC-Rahmen im
-  unkomprimierten Modus (verbatim, 1416 Byte) – kein Encoder nötig,
-  ≈ 1,4 Mbit/s.
+  S16LE, 44,1 kHz, Stereo.
+- Format: Nennt der Empfänger AAC-ELD (`supportedFormats.screenStream`
+  0x1000000, sonst Feature-Bit 21) und ist libfdk-aac da, je 480 Abtastwerte
+  ein AAC-ELD-Rahmen wie vom iPhone (`ct` 8, Objekttyp 39, ohne SBR, roh,
+  256 kbit/s; `airplay_stream/eld.py` über ctypes, GStreamers `fdkaacenc`
+  kann kein ELD). Sonst je 352 Abtastwerte ein ALAC-Rahmen im
+  unkomprimierten Modus (verbatim, 1416 Byte, `ct` 2) – kein Encoder nötig,
+  ≈ 1,4 Mbit/s. LG-Fernseher (AirPlay 377.40) nehmen ALAC an, spielen es aber
+  nicht ab; mit AAC-ELD haben sie Ton.
 - RTP über UDP an den Datenport aus der Ton-Antwort (Typ 0x60, SSRC 0,
-  Sequenz ab 1, RTP-Zeit ab 352). Verschlüsselt mit ChaCha20-Poly1305 und dem
+  Sequenz ab 1, RTP-Zeit ab einer Rahmenlänge). Verschlüsselt mit ChaCha20-Poly1305 und dem
   `shk`: Nonce ein Zähler (8 Byte, ans Paket angehängt), AAD die 8 Byte
   Zeitstempel+SSRC aus dem Kopf.
 - Empfänger mit Feature-Bit 61 bekommen RFC 2198 (Typ 0x61). Ein

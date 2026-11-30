@@ -18,6 +18,8 @@ Was Schwupp ist und wie man es bedient, steht im [README](README.md).
   **ScreenCast-Portal** (`xdg-desktop-portal-gnome`/`-wlr`) **oder**
   `wf-recorder`
 - *optional:* `yt-dlp` für Web-Videos (wird sonst ins venv installiert)
+- *optional:* `libfdk-aac` für den Ton beim AirPlay-Spiegeln als AAC-ELD (sonst ALAC,
+  bei dem manche Fernseher wie LG stumm bleiben)
 - *optional:* [`doubletake`](https://github.com/omarroth/doubletake) für die
   Bildschirmspiegelung auf Apple-Geräte (FairPlay) – im Flatpak bereits
   enthalten. Auf andere AirPlay-Fernseher spiegelt Schwupp selbst, samt Ton.

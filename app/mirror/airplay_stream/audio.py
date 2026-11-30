@@ -3,9 +3,11 @@
 Der Ton läuft getrennt vom Bild über zwei UDP-Ports, die der Empfänger beim
 SETUP des Ton-Streams nennt:
 
-* **Daten:** je 352 Abtastwerte (44,1 kHz, 16 Bit, Stereo) ein ALAC-Rahmen im
-  unkomprimierten Modus („verbatim“) – das braucht keinen Encoder und kostet
-  rund 1,4 Mbit/s. RTP-Kopf (Typ 0x60, SSRC 0), Nutzdaten mit
+* **Daten:** je 480 Abtastwerte (44,1 kHz, 16 Bit, Stereo) ein AAC-ELD-Rahmen
+  wie vom iPhone (:mod:`.eld`, libfdk-aac), sonst je 352 ein ALAC-Rahmen im
+  unkomprimierten Modus („verbatim“) – der braucht keinen Encoder und kostet
+  rund 1,4 Mbit/s. Manche Fernseher (LG, Roku) nehmen ALAC an, bleiben damit
+  aber stumm; darum gilt AAC-ELD, sobald der Empfänger es nennt. RTP-Kopf (Typ 0x60, SSRC 0), Nutzdaten mit
   ChaCha20-Poly1305 verschlüsselt: Schlüssel ist der eigene ``shk`` aus dem
   SETUP, die Nonce ein Zähler (8 Byte, hinten angehängt), AAD sind
   Zeitstempel und SSRC aus dem Kopf. Empfänger mit Feature-Bit 61 bekommen
@@ -24,6 +26,7 @@ import struct
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
@@ -45,21 +48,60 @@ SYNC_INTERVAL = 1.0
 
 # Formatmasken (supportedFormats.screenStream) und Feature-Bits dazu
 FORMAT_ALAC = 0x00040000
+FORMAT_AAC_ELD = 0x01000000
 FEATURE_ALAC = 19
+FEATURE_AAC_ELD = 21
 FEATURE_RFC2198 = 61
+_FEATURE_FORMATS = ((18, 0x00000800), (FEATURE_ALAC, FORMAT_ALAC), (20, 0x00400000),
+                    (FEATURE_AAC_ELD, FORMAT_AAC_ELD))
+
+
+@dataclass(frozen=True)
+class AudioCodec:
+    """Tonformat im SETUP (ct, spf, audioFormat) und sein Encoder."""
+
+    name: str
+    ct: int
+    spf: int
+    audio_format: int
+
+
+ALAC = AudioCodec("ALAC", 2, 352, FORMAT_ALAC)
+AAC_ELD = AudioCodec("AAC-ELD", 8, 480, FORMAT_AAC_ELD)
+
+
+def screen_formats(info: dict, features: int) -> int:
+    """Formatmaske für Bildschirmton: aus /info, sonst aus den Feature-Bits 18–21."""
+    formats = info.get("supportedFormats")
+    if isinstance(formats, dict) and "screenStream" in formats:
+        try:
+            return int(formats["screenStream"]) & 0xFFFFFFFFFFFFFFFF
+        except (TypeError, ValueError):
+            return 0
+    mask = 0
+    for bit, fmt in _FEATURE_FORMATS:
+        if features >> bit & 1:
+            mask |= fmt
+    return mask
+
+
+def choose_codec(info: dict, features: int, eld_available: bool) -> AudioCodec | None:
+    """AAC-ELD, wenn der Empfänger es nennt und libfdk-aac da ist, sonst ALAC;
+    None, wenn er keins von beiden nimmt. Ohne Angabe gilt ALAC (Vorgabe)."""
+    mask = screen_formats(info, features)
+    if mask == 0:
+        return ALAC
+    if mask & FORMAT_AAC_ELD and eld_available:
+        return AAC_ELD
+    if mask & FORMAT_ALAC:
+        return ALAC
+    return None
 
 
 def receiver_takes_alac(info: dict, features: int) -> bool:
     """Nimmt der Empfänger ALAC für Bildschirmton? Ohne Angabe: ja (Vorgabe)."""
-    formats = info.get("supportedFormats")
-    if isinstance(formats, dict) and "screenStream" in formats:
-        try:
-            mask = int(formats["screenStream"]) & 0xFFFFFFFFFFFFFFFF
-        except (TypeError, ValueError):
-            mask = 0
-        return mask == 0 or bool(mask & FORMAT_ALAC)
-    format_bits = features & ((1 << 18) | (1 << 19) | (1 << 20) | (1 << 21))
-    return not format_bits or bool(features >> FEATURE_ALAC & 1)
+    mask = screen_formats(info, features)
+    return mask == 0 or bool(mask & FORMAT_ALAC)
 
 
 # -- ALAC -----------------------------------------------------------------------
@@ -204,7 +246,9 @@ class AudioSender:
                  data_addr: tuple[str, int], ctrl_addr: tuple[str, int], key: bytes, *,
                  latency_samples: int, rfc2198: bool, timing: str,
                  clock: Callable[[int], tuple[int, int]],
-                 now: Callable[[], int], log: Callable[[str], None] = print) -> None:
+                 now: Callable[[], int], log: Callable[[str], None] = print,
+                 codec: AudioCodec = ALAC,
+                 encode: Callable[[bytes], bytes] | None = None) -> None:
         self.data_sock = data_sock
         self.ctrl_sock = ctrl_sock
         self.data_addr = data_addr
@@ -215,10 +259,14 @@ class AudioSender:
         self.clock = clock
         self.now = now
         self.log = log
+        self.codec = codec
+        self.frame_samples = codec.spf
+        self.frame_bytes = codec.spf * CHANNELS * 2
+        self.encode = encode or alac_verbatim
         self.packets = AudioPacketizer(key)
         self._pending = b""
         self._seq = 1
-        self._rtp = FRAME_SAMPLES                  # RECORD: rtptime=0, erster Rahmen danach
+        self._rtp = self.frame_samples             # RECORD: rtptime=0, erster Rahmen danach
         self._last_rtp = 0
         self._last_local = 0
         self._previous: list[tuple[bytes, int]] = []
@@ -241,10 +289,17 @@ class AudioSender:
         self._pending += pcm
         start = local - pending_ns
         index = 0
-        while len(self._pending) >= FRAME_BYTES:
-            frame, self._pending = self._pending[:FRAME_BYTES], self._pending[FRAME_BYTES:]
-            frame_ns = start + index * FRAME_SAMPLES * 1_000_000_000 // SAMPLE_RATE
-            self._send(alac_verbatim(frame), frame_ns)
+        size = self.frame_bytes
+        while len(self._pending) >= size:
+            frame, self._pending = self._pending[:size], self._pending[size:]
+            frame_ns = start + index * self.frame_samples * 1_000_000_000 // SAMPLE_RATE
+            payload = self.encode(frame)
+            if payload:
+                self._send(payload, frame_ns)
+            else:
+                # Encoder füllt noch seinen Puffer: die Zeit läuft trotzdem weiter
+                with self._lock:
+                    self._rtp = (self._rtp + self.frame_samples) & 0xFFFFFFFF
             index += 1
 
     def _send(self, payload: bytes, local_ns: int) -> None:
@@ -264,13 +319,17 @@ class AudioSender:
                 self.packets.remember(seq, packet)
             self._previous = (self._previous + [(payload, rtp)])[-REDUNDANCY:]
             self._last_rtp, self._last_local = rtp, local_ns
-            self._rtp = (rtp + FRAME_SAMPLES) & 0xFFFFFFFF
+            self._rtp = (rtp + self.frame_samples) & 0xFFFFFFFF
             self._seq = (seq + 1) & 0xFFFF
         try:
             self.data_sock.sendto(packet, self.data_addr)
-        except OSError:
+        except OSError as exc:
+            self.log(f"[airplay] Ton-Paket nicht gesendet: {exc}")
             return
         self.frames_sent += 1
+        if self.frames_sent == 1:
+            self.log(f"[airplay] Ton läuft: {self.codec.name} an {self.data_addr[0]}:"
+                     f"{self.data_addr[1]}")
 
     def _sync(self, local_ns: int, rtp: int, first: bool = False) -> None:
         network, timeline = self.clock(local_ns)

@@ -39,8 +39,8 @@ from collections.abc import Callable
 
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
-from . import hap
-from .audio import FEATURE_RFC2198, AudioSender, receiver_takes_alac
+from . import eld, hap
+from .audio import ALAC, FEATURE_RFC2198, AudioCodec, AudioSender, choose_codec
 from .h264 import Packetizer
 from .rtsp import RtspClient, RtspError, StatusError
 
@@ -66,10 +66,6 @@ _ORDER_REJECTED = {400, 405, 406, 415, 455, 501}
 _SHAPE_REJECTED = {400, 406, 415, 455, 501}
 _PAIR_SETUP_UNSUPPORTED = {400, 404, 405, 415, 455, 501}
 
-# Platzhalter-Ton: ALAC 44,1 kHz Stereo
-_AUDIO_CT_ALAC = 2
-_AUDIO_SPF = 352
-_AUDIO_FORMAT_ALAC = 0x40000
 
 _FEEDBACK_INTERVAL = 2.0
 # Pausen vor den weiteren Versuchen (s): Der Hisense nahm nach dem Schließen der
@@ -365,6 +361,8 @@ class MirrorSession:
         self.audio: AudioSender | None = None
         self._audio_key = b""
         self._audio_ports = (0, 0)
+        self._audio_codec: AudioCodec | None = ALAC
+        self._encoder: eld.EldEncoder | None = None
 
     # -- Verbindung + Kopplung ------------------------------------------------
     def _open(self) -> None:
@@ -394,6 +392,8 @@ class MirrorSession:
                  f"features {_features(self.info):#x}, status "
                  f"{int(self.info.get('statusFlags', 0) or 0):#x}, "
                  f"Version {self.info.get('sourceVersion', '?')}")
+        self.log(f"[airplay] Tonformate {self.info.get('supportedFormats', '–')}, Lautstärke "
+                 f"{self.info.get('initialVolume', '–')}")
 
     @property
     def legacy_pairing(self) -> bool:
@@ -548,6 +548,8 @@ class MirrorSession:
         body = response.plist()
         self.log(f"[airplay] SETUP {what}: {response.status}, "
                  f"Felder {sorted(body)}")
+        if what == "Ton":
+            self.log(f"[airplay] SETUP Ton, Antwort: {body.get('streams')}")
         return body, response.headers, boot_ns()
 
     def setup(self, width: int, height: int, audio: bool = False) -> None:
@@ -634,9 +636,11 @@ class MirrorSession:
         self._apply_info(response.get("info"))
 
     def _audio_request(self, modern: bool, key: bytes) -> dict:
+        # Nimmt der Empfänger keins unserer Formate, bleibt ALAC als Platzhalter
+        codec = self._audio_codec or ALAC
         stream = {
-            "type": 96, "streamConnectionID": self._audio_scid, "ct": _AUDIO_CT_ALAC,
-            "spf": _AUDIO_SPF, "sr": 44100, "audioFormat": _AUDIO_FORMAT_ALAC,
+            "type": 96, "streamConnectionID": self._audio_scid, "ct": codec.ct,
+            "spf": codec.spf, "sr": 44100, "audioFormat": codec.audio_format,
             "audioMode": "default", "usingScreen": True, "latencyMin": 0,
             "latencyMax": self.latency_ms * 44100 // 1000, "redundantAudio": 2,
             # Über einen verschlüsselten Kanal verlangen Empfänger einen eigenen
@@ -662,6 +666,7 @@ class MirrorSession:
     def _setup_audio(self) -> None:
         """Ton-Stream als Platzhalter; bei abgelehnter Form einmal die andere."""
         modern = bool(_features(self.info) >> FEATURE_STREAM_CONNECTIONS & 1)
+        self._audio_codec = choose_codec(self.info, _features(self.info), eld.available())
         key = self._audio_key = os.urandom(32)
         try:
             response, headers, at = self._setup(self._audio_uri, self._audio_request(modern, key))
@@ -689,14 +694,25 @@ class MirrorSession:
         if not data_port or not control_port:
             self.log("[airplay] Der Fernseher nennt keine Ton-Ports – Spiegelung ohne Ton")
             return
-        if not receiver_takes_alac(self.info, features):
-            self.log("[airplay] Der Fernseher nimmt kein ALAC – Spiegelung ohne Ton")
+        codec = self._audio_codec
+        if codec is None:
+            self.log("[airplay] Der Fernseher nimmt weder ALAC noch AAC-ELD – "
+                     "Spiegelung ohne Ton")
             return
+        encode = None
+        if codec.ct == eld.AAC_ELD_CT:
+            try:
+                self._encoder = eld.EldEncoder()
+            except eld.EldError as exc:
+                self.log(f"[airplay] AAC-ELD nicht verfügbar ({exc}) – Spiegelung ohne Ton")
+                return
+            encode = self._encoder.encode
+        self.log(f"[airplay] Ton als {codec.name}")
         self.audio = AudioSender(
             self._udp[2], self._udp[1], (self._peer, data_port), (self._peer, control_port),
             self._audio_key, latency_samples=self.latency_ms * 44100 // 1000,
             rfc2198=bool(features >> FEATURE_RFC2198 & 1), timing=self.timing,
-            clock=self._audio_clock, now=boot_ns, log=self.log)
+            clock=self._audio_clock, now=boot_ns, log=self.log, codec=codec, encode=encode)
         self.audio.start()
 
     def _audio_clock(self, local_ns: int) -> tuple[int, int]:
@@ -968,6 +984,8 @@ class MirrorSession:
         self._closing.set()
         if self.audio is not None:
             self.audio.close()
+        if self._encoder is not None:
+            self._encoder.close()
         if self.rtsp is not None and self.session_uri:
             with contextlib.suppress(Exception):
                 self.rtsp.request("TEARDOWN", self.session_uri, timeout=3, allow_error=True)
