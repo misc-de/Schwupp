@@ -13,21 +13,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+      # Die Tests brauchen kein Display und kein GStreamer (Protokoll-,
+      # Server- und Konfigurationslogik), importieren aber app.service und
+      # app.discovery: dafür die GTK-4-/Libadwaita-Bindings und die
+      # Abhängigkeiten aus requirements.txt. Die Bindings kommen aus der
+      # Distribution, deshalb das System-Python mit einer venv, die dessen
+      # Pakete sieht – wie `make venv`.
+      - name: Install GTK 4 / Libadwaita bindings
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 python3-venv
 
-      # Die Tests kommen bewusst ohne GTK/GStreamer aus (reine Protokoll-,
-      # Server- und Konfigurationslogik). cryptography wird gebraucht, weil die
-      # AES-CTR-Frame-Verschlüsselung mitgetestet wird.
       - name: Install test dependencies
-        run: pip install pytest ruff cryptography
+        run: |
+          python3 -m venv --system-site-packages .venv
+          .venv/bin/pip install -r requirements.txt pytest ruff
 
       - name: Lint (ruff)
-        run: ruff check .
+        run: .venv/bin/ruff check .
 
       - name: Tests (pytest)
-        run: python -m pytest
+        run: .venv/bin/python -m pytest
 
   metadata:
     name: AppStream, desktop & translations
