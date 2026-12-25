@@ -95,6 +95,12 @@
   </branding>
 
   <releases>
+    <release version="0.7.8" date="2026-12-25">
+      <description>
+        <p>Schwupp runs on the GNOME 51 platform with Python 3.14. GNOME 49, which it used so far, no longer receives updates.</p>
+        <p xml:lang="de">Schwupp läuft auf der Plattform GNOME 51 mit Python 3.14. Das bisher genutzte GNOME 49 bekommt keine Updates mehr.</p>
+      </description>
+    </release>
     <release version="0.7.7" date="2026-11-30">
       <description>
         <p>AirPlay mirroring has sound on LG TVs: the sound now goes as AAC-ELD, as an iPhone sends it, wherever the TV offers it and libfdk-aac is installed. LG TVs accepted the lossless ALAC used so far but stayed silent.</p>

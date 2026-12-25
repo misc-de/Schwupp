@@ -98,10 +98,10 @@ AppStream-Metainfo und Icon. Entfernen mit `make uninstall` (gleiches `PREFIX`).
 
 ## Flatpak bauen
 
-Das Manifest ist [`de.cais.Schwupp.yaml`](de.cais.Schwupp.yaml) (GNOME-Runtime 49).
+Das Manifest ist [`de.cais.Schwupp.yaml`](de.cais.Schwupp.yaml) (GNOME-Runtime 51).
 
 ```bash
-flatpak install flathub org.gnome.Platform//49 org.gnome.Sdk//49
+flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51
 make flatpak-install     # baut und installiert für den angemeldeten Benutzer
 flatpak run de.cais.Schwupp
 ```

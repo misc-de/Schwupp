@@ -90,13 +90,13 @@ pip-modules:
 	@$(PYTHON) scripts/fix-pip-generator.py $(FP_TOOLS)/flatpak-pip-generator.py
 	@grep -v '^\#' requirements.txt | grep -v '^yt-dlp' | grep . > $(FP_TOOLS)/req.txt
 	$(FP_TOOLS)/venv/bin/python $(FP_TOOLS)/flatpak-pip-generator.py \
-		--runtime='org.gnome.Sdk//49' --requirements-file=$(FP_TOOLS)/req.txt \
+		--runtime='org.gnome.Sdk//51' --requirements-file=$(FP_TOOLS)/req.txt \
 		--output python3-modules --yaml \
 		--prefer-wheels cryptography,pydantic-core,aiohttp,cffi,zeroconf,propcache,multidict,yarl,frozenlist
 	@# cffi separat, damit es im Manifest VOR miniaudio installiert wird.
 	@printf 'cffi>=1.16\n' > $(FP_TOOLS)/req-cffi.txt
 	$(FP_TOOLS)/venv/bin/python $(FP_TOOLS)/flatpak-pip-generator.py \
-		--runtime='org.gnome.Sdk//49' --requirements-file=$(FP_TOOLS)/req-cffi.txt \
+		--runtime='org.gnome.Sdk//51' --requirements-file=$(FP_TOOLS)/req-cffi.txt \
 		--output python3-cffi --yaml --prefer-wheels cffi
 	@echo "python3-modules.yaml und python3-cffi.yaml aktualisiert – bitte einchecken."
 

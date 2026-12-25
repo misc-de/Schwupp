@@ -1,7 +1,7 @@
 # Flatpak-Manifest für Schwupp (eigenes Repo, x86_64 + aarch64).
 #
 # Lokal bauen & installieren:
-#   flatpak install flathub org.gnome.Platform//49 org.gnome.Sdk//49
+#   flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51
 #   flatpak-builder --user --install --force-clean build-dir de.cais.Schwupp.yaml
 #   flatpak run de.cais.Schwupp
 #
@@ -13,7 +13,7 @@
 # Abhängigkeiten muss die Datei neu erzeugt werden – siehe `make pip-modules`.
 id: de.cais.Schwupp
 runtime: org.gnome.Platform
-runtime-version: '49'
+runtime-version: '51'
 sdk: org.gnome.Sdk
 command: schwupp
 
