@@ -95,6 +95,12 @@
   </branding>
 
   <releases>
+    <release version="0.8.0" date="2026-12-26">
+      <description>
+        <p>Schwupp mirrors the screen with sound to Miracast devices such as Fire TV sticks, directly over Wi-Fi Direct. This needs NetworkManager with Wi-Fi Direct; the Flatpak cannot use it yet.</p>
+        <p xml:lang="de">Schwupp spiegelt den Bildschirm samt Ton auf Miracast-Geräte wie Fire-TV-Sticks, direkt über Wi-Fi Direct. Dafür braucht es NetworkManager mit Wi-Fi Direct; das Flatpak kann es noch nicht nutzen.</p>
+      </description>
+    </release>
     <release version="0.7.8" date="2026-12-25">
       <description>
         <p>Schwupp runs on the GNOME 51 platform with Python 3.14. GNOME 49, which it used so far, no longer receives updates.</p>

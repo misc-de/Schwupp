@@ -27,7 +27,7 @@ from ..speaker import check_available as sound_available  # noqa: E402
 from .settings import SettingsDialog  # noqa: E402
 
 _KIND_ICON = {"chromecast": "video-display-symbolic", "webos": "tv-symbolic",
-              "airplay": "tv-symbolic", "dlna": "tv-symbolic",
+              "airplay": "tv-symbolic", "dlna": "tv-symbolic", "miracast": "tv-symbolic",
               "sonos": "audio-speakers-symbolic", "raop": "audio-speakers-symbolic"}
 
 

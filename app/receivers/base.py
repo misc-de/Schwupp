@@ -29,9 +29,10 @@ class Feature:
     MIRROR_NATIVE = "mirror_native"  # Low-Latency-Spiegeln (Cast-Streaming)
     MIRROR_DLNA_TS = "mirror_dlna_ts"  # Bildschirm via DLNA-Live-MPEG-TS (LG)
     MIRROR_AIRPLAY = "mirror_airplay"  # Bildschirm via AirPlay spiegeln (LG, später)
+    MIRROR_MIRACAST = "mirror_miracast"  # Bildschirm via Miracast (Wi-Fi Direct)
     SOUND = "sound"               # den ganzen Systemton empfangen (speaker/)
     # alle Mirror-Wege (für GUI-Gating "kann spiegeln?")
-    ANY_MIRROR = (MIRROR_HLS, MIRROR_NATIVE, MIRROR_DLNA_TS, MIRROR_AIRPLAY)
+    ANY_MIRROR = (MIRROR_HLS, MIRROR_NATIVE, MIRROR_DLNA_TS, MIRROR_AIRPLAY, MIRROR_MIRACAST)
 
 
 class Receiver(ABC):

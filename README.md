@@ -69,6 +69,23 @@ set, mirroring is how you get any moving picture there, YouTube included.
 detected via DLNA and can play your media, web videos and YouTube, with playback and
 volume control. (Screen mirroring on these needs a Chromecast.)
 
+### Miracast (Fire TV …)
+
+**Fire TV sticks** and many TVs that offer “Screen Mirroring” or “Screen Share”
+speak Miracast. Schwupp mirrors the screen to them with sound, directly over
+Wi-Fi Direct: no router in between and no pairing code. They appear as
+“Miracast · …”. Miracast devices only mirror; they take no files or links. On a
+Fire TV, open *Enable Display Mirroring* in its display settings first: the stick
+can be found only while that screen is open.
+
+This needs NetworkManager with Wi-Fi Direct (a `wifi-p2p` device it manages; a
+P2P device it leaves unmanaged stays untouched) and a firewall that lets the TV
+reach TCP port 7236. The Flatpak cannot use Miracast yet: it has no access to
+NetworkManager. A TV that is also found as Chromecast or AirPlay is listed that
+way first, and that way is the better one. While Schwupp mirrors or plays
+anything, it does not search over Wi-Fi Direct: a search switches the radio
+channel and would tear gaps into the stream.
+
 ## Screen mirroring
 
 Mirror your desktop to the TV. (Curious how it works? See
@@ -96,22 +113,30 @@ plainly instead of leaving you guessing — and on such a TV, mirroring is the w
 to get a picture there, including for YouTube (there is no startable YouTube app
 over AirPlay, unlike on LG webOS or Chromecast).
 
+On **Miracast devices** Schwupp builds a Wi-Fi Direct group with the TV, which
+then opens the control connection to it. Picture and sound go as H.264
+(Constrained Baseline, which every Miracast receiver takes) and AAC in an MPEG
+transport stream over RTP, as Wi-Fi Display prescribes; the resolution follows
+the settings within what the TV announces.
+
 ## Architecture
 
 ```
 app/
-  discovery.py     unified discovery (Cast, webOS, AirPlay, DLNA)
+  discovery.py     unified discovery (Cast, webOS, AirPlay, DLNA, Miracast)
   receivers/       device backends behind one interface:
     base.py          Receiver interface + feature gating
     chromecast.py    pychromecast
     webos.py         pywebostv (control/YouTube) + DLNA (media)
     airplay.py       pyatv (AirPlay 2: PIN pairing + play_url)
     dlna.py          generic UPnP media renderers
+    miracast.py      Wi-Fi Direct group + control connection of the TV
   dlna.py          minimal UPnP-AVTransport client
   server/          local HTTP server (files w/ Range, HLS, live stream)
   sources/         YouTube / web video (yt-dlp)
-  mirror/          pluggable mirror engines (native, airplay, doubletake, hls, dlnats)
+  mirror/          pluggable mirror engines (native, airplay, doubletake, hls, dlnats, miracast)
     airplay_stream/  AirPlay mirroring protocol: HAP pairing, RTSP, video stream
+    miracast_stream/ Wi-Fi Display: WFD element, RTSP M1–M7, RTP, NetworkManager P2P
   service.py       D-Bus interface for shell quick settings (no window)
   speaker/         all sound of the device to Cast, Sonos, DLNA, AirPlay speakers
   paths.py         locates VERSION/lang (git checkout, prefix, Flatpak)

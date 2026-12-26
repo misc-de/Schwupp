@@ -29,11 +29,10 @@ import time
 from .airplay_stream import hap
 from .airplay_stream.session import VIDEO_FULL_RANGE, MirrorSession, PtpUnavailable, boot_ns
 from .capture import (
-    TV_SINK,
     audio_source_desc,
-    default_monitor_device,
     h264_encoder_desc,
     retime_portal_source,
+    route_sound_to_tv,
     saturation_of,
 )
 from .engine import MirrorEngine, gst_init
@@ -236,28 +235,11 @@ class AirplayMirrorEngine(MirrorEngine):
         self._audio_pipeline.set_state(Gst.State.PLAYING)
 
     def _sound_device(self) -> str | None:
-        """Monitor, dessen Ton zum Fernseher geht – und nur dorthin.
-
-        Läuft der Desktop auf dem Fernseher, hat er seine eigene TV-Ausgabe; sonst
-        wird für die Dauer der Spiegelung eine virtuelle Ausgabe zur Standard-
-        Ausgabe (wie beim Ton an Lautsprecher), damit das Telefon still bleibt.
-        """
-        from ..speaker import pipewire
-
-        with contextlib.suppress(RuntimeError, OSError):
-            if TV_SINK not in pipewire.sinks():
-                name = getattr(getattr(self.receiver, "info", None), "name", "") or "AirPlay"
-                sink = pipewire.NullSink(name)
-                sink.start()
-                self._sound_sink = sink
-                # Schon laufende Ströme folgen der neuen Standard-Ausgabe nicht von
-                # selbst (am Telefon führt WirePlumber sie über Rollen) – umhängen.
-                for line in pipewire.pactl("list", "short", "sink-inputs").splitlines():
-                    with contextlib.suppress(RuntimeError):
-                        pipewire.pactl("move-sink-input", line.split("\t")[0],
-                                       pipewire.NULL_SINK)
-                return sink.monitor
-        return default_monitor_device()
+        """Monitor, dessen Ton zum Fernseher geht – und nur dorthin (siehe
+        :func:`~.capture.route_sound_to_tv`)."""
+        name = getattr(getattr(self.receiver, "info", None), "name", "") or "AirPlay"
+        device, self._sound_sink = route_sound_to_tv(name)
+        return device
 
     def _on_audio_error(self, _bus, message) -> None:  # noqa: ANN001
         err, _dbg = message.parse_error()

@@ -141,15 +141,21 @@ _XML = f"""
 """
 
 _KIND_ICON = {"chromecast": "video-display-symbolic", "webos": "tv-symbolic",
-              "airplay": "tv-symbolic", "dlna": "tv-symbolic"}
+              "airplay": "tv-symbolic", "dlna": "tv-symbolic", "miracast": "tv-symbolic"}
 SPEAKER_ICON = "audio-speakers-symbolic"
+
+
+# Reihenfolge bei gleichem Namen: AirPlay zuerst, Miracast zuletzt
+_KIND_ORDER = {"airplay": 0, "miracast": 2}
 
 
 def _list_order(info: ReceiverInfo) -> tuple[str, int]:
     """Sortierschlüssel der Geräteliste: nach Name, bei gleichem Namen AirPlay
     zuerst – beim Spiegeln hält ein AirPlay-Fernseher die vorgegebene Latenz
-    ein, ein Cast-Empfänger desselben Geräts puffert oft deutlich länger."""
-    return info.name.lower(), 0 if info.kind == "airplay" else 1
+    ein, ein Cast-Empfänger desselben Geräts puffert oft deutlich länger.
+    Miracast steht hinten: Es baut eine eigene Funkverbindung auf, und wer den
+    Fernseher auch im WLAN findet, nimmt besser diesen Weg."""
+    return info.name.lower(), _KIND_ORDER.get(info.kind, 1)
 
 # So lange wartet ein Verbindungsaufbau auf die PIN vom Fernseher.
 PIN_TIMEOUT_S = 180
@@ -454,6 +460,7 @@ class CastService:
         self._discovery = Discovery(
             on_add=lambda info: GLib.idle_add(self._device_added, info),
             on_remove=lambda uuid: GLib.idle_add(self._device_removed, uuid))
+        self._p2p_search(self.receiver is None)
         self._discovery.start()
         self._update_hold()
         self._changed("Discovering")
@@ -468,6 +475,12 @@ class CastService:
         self._devices.clear()
         self._update_hold()
         self._changed("Discovering", "Devices")
+
+    def _p2p_search(self, allowed: bool) -> None:
+        """Wi-Fi-Direct-Suche erlauben oder anhalten: Sie wechselt den Funkkanal
+        und risse Lücken in jede laufende Übertragung, auch zu Cast und AirPlay."""
+        if self._discovery is not None:
+            self._discovery.set_p2p_search(allowed)
 
     def _device_added(self, info: ReceiverInfo) -> bool:
         if self._discovery is not None:
@@ -615,6 +628,7 @@ class CastService:
                           config=self.app.config, server=self.app.server)
         receiver = create_receiver(info, context)
         self.receiver = receiver
+        self._p2p_search(False)
         # Ab hier räumt stop_streaming den Desktop-Dienst ab
         self._desktop_started = desktop
         self._update_hold()
@@ -721,6 +735,7 @@ class CastService:
                           config=self.app.config, server=self.app.server)
         receiver = create_receiver(info, context)
         self.receiver = receiver
+        self._p2p_search(False)
         self._update_hold()
 
         def work() -> None:
@@ -901,6 +916,7 @@ class CastService:
             self._desktop_started = False
             stop_desktop()
         self._desktop_screen = ""
+        self._p2p_search(True)
         if self._active is None and self._state == "idle":
             self._desktop = False
             self._source = ""

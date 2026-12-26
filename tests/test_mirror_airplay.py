@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.mirror import airplay
+from app.mirror import airplay, capture
 from app.mirror.airplay import AirplayMirrorEngine
 from app.mirror.airplay_stream import hap
 from app.mirror.airplay_stream.session import MirrorError, PtpUnavailable
@@ -573,12 +573,12 @@ def test_mirrored_sound_plays_only_on_the_tv(fake_pipewire, monkeypatch):
 def test_the_desktop_tv_sink_is_used_as_it_is(fake_pipewire, monkeypatch):
     engine, _ = _engine()
     fake = fake_pipewire(["hal_output", "plinius_tv"])
-    monkeypatch.setattr(airplay, "default_monitor_device", lambda: "plinius_tv.monitor")
+    monkeypatch.setattr(capture, "default_monitor_device", lambda: "plinius_tv.monitor")
     assert engine._sound_device() == "plinius_tv.monitor" and fake.started == []
 
 
 def test_without_pactl_the_default_monitor_is_used(fake_pipewire, monkeypatch):
     engine, _ = _engine()
     fake_pipewire(["hal_output"], fail=True)
-    monkeypatch.setattr(airplay, "default_monitor_device", lambda: "hal_output.monitor")
+    monkeypatch.setattr(capture, "default_monitor_device", lambda: "hal_output.monitor")
     assert engine._sound_device() == "hal_output.monitor" and engine._sound_sink is None

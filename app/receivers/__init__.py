@@ -1,7 +1,8 @@
 """Geräte-Backends (Receiver): einheitliche Schnittstelle über Chromecast,
 LG webOS, AirPlay 2 (Hisense/VIDAA, Samsung, Sony, Apple TV …), generisches
-DLNA (Samsung, Sony, Panasonic, Philips, Hisense …), Sonos und
-AirPlay-Lautsprecher (RAOP, nur Systemton)."""
+DLNA (Samsung, Sony, Panasonic, Philips, Hisense …), Sonos,
+AirPlay-Lautsprecher (RAOP, nur Systemton) und Miracast (Fire TV u. a., nur
+Spiegeln)."""
 from importlib import import_module
 
 from .base import Feature, Receiver  # noqa: F401
@@ -51,4 +52,8 @@ def create_receiver(info, context):  # noqa: ANN001
         from .raop import RaopReceiver
 
         return RaopReceiver(info, context)
+    if info.kind == "miracast":
+        from .miracast import MiracastReceiver
+
+        return MiracastReceiver(info, context)
     raise ValueError(f"Unbekannter Receiver-Typ: {info.kind!r}")

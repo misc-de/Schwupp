@@ -329,3 +329,48 @@ def test_write_consent(tmp_path, monkeypatch):
 def test_runtime_dir_without_the_variable(monkeypatch):
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     assert str(svc_mod._runtime_dir()) == f"/run/user/{os.getuid()}"
+
+
+# ----- Wi-Fi-Direct-Suche ruht beim Senden -----
+
+class RecordingDiscovery:
+    """Zeichnet auf, wann die Wi-Fi-Direct-Suche erlaubt ist."""
+
+    zconf = None
+
+    def __init__(self, on_add=None, on_remove=None) -> None:  # noqa: ANN001
+        self.p2p: list[bool] = []
+        self.started = self.stopped = False
+
+    def set_p2p_search(self, allowed: bool) -> None:
+        self.p2p.append(allowed)
+
+    def start(self) -> None:
+        self.started = True
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def test_wifi_direct_search_rests_while_mirroring(env):
+    env._discovery = search = RecordingDiscovery()
+    env.connect("cast:tv")
+    assert search.p2p[-1] is False           # connect räumt vorher auf (True), dann Pause
+    env.stop_streaming()
+    assert search.p2p[-1] is True
+
+
+def test_a_search_started_during_a_session_begins_paused(env, monkeypatch):
+    monkeypatch.setattr(svc_mod, "Discovery", RecordingDiscovery)
+    env.receiver = object()
+    env._start_discovery()
+    assert env._discovery.started and env._discovery.p2p == [False]
+    env._discovery = None
+    env.receiver = None
+    env._start_discovery()
+    assert env._discovery.p2p == [True]
+
+
+def test_without_a_search_nothing_is_paused(env):
+    env._discovery = None
+    env._p2p_search(False)

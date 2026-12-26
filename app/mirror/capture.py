@@ -60,7 +60,7 @@ _ENCODERS: dict[str, tuple[str, str]] = {
              "videoconvert ! video/x-raw,format=NV12{range} ! "
              "v4l2h264enc extra-controls=\"controls,video_bitrate={bitrate_bps},"
              "h264_i_frame_period={fps},sequence_header_mode=0\" "
-             "! capsfilter caps=video/x-h264,level=(string)4"),
+             "! capsfilter caps=video/x-h264,level=(string){level}"),
     "openh264": ("openh264enc",
                  "openh264enc usage-type=screen complexity=low rate-control=bitrate "
                  "bitrate={bitrate_bps} gop-size={fps}"),
@@ -111,7 +111,8 @@ def saturation_of(cfg) -> float:  # noqa: ANN001
 
 
 def h264_encoder_desc(bitrate_kbps: int, fps: int, preferred: str = "auto",
-                      saturation: float = 1.0, full_range: bool = False) -> str:
+                      saturation: float = 1.0, full_range: bool = False,
+                      level: str = "4") -> str:
     """GStreamer-Beschreibung des H.264-Encoders (ohne umgebende ``!``).
 
     *preferred* ist ein Schlüssel aus :data:`ENCODER_CHOICES`; ``auto`` nimmt den
@@ -121,6 +122,8 @@ def h264_encoder_desc(bitrate_kbps: int, fps: int, preferred: str = "auto",
     *saturation* ≠ 1.0 hebt die Farben davor an, *full_range* kodiert in 0–255 (siehe
     :func:`color_desc`). Die Kennung im Strom setzt nicht jeder Encoder danach –
     MediaTeks schreibt immer den begrenzten Bereich, das SPS muss der Sender anpassen.
+    *level* ist das H.264-Level, das MediaTeks Encoder fest bekommt (siehe oben); die
+    übrigen nehmen es aus den Caps dahinter.
     """
     order = list(_ENCODERS)
     if preferred in _ENCODERS:
@@ -131,7 +134,7 @@ def h264_encoder_desc(bitrate_kbps: int, fps: int, preferred: str = "auto",
             colorimetry = f",colorimetry={FULL_RANGE_COLORIMETRY}" if full_range else ""
             return color_desc(saturation, full_range) + template.format(
                 bitrate_kbps=bitrate_kbps, bitrate_bps=bitrate_kbps * 1000, fps=fps,
-                range=colorimetry)
+                range=colorimetry, level=level)
     raise RuntimeError(
         "Kein H.264-Encoder gefunden (x264enc, openh264enc, vaapih264enc oder "
         "v4l2h264enc) – bitte gst-plugins-ugly bzw. gst-plugins-bad installieren"
@@ -177,6 +180,33 @@ def default_monitor_device() -> str | None:
         return f"{sink}.monitor" if sink else None
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def route_sound_to_tv(name: str):  # noqa: ANN201
+    """Ton fürs Spiegeln nur zum Fernseher: (Monitor für pulsesrc, angelegte Ausgabe).
+
+    Läuft der Desktop auf dem Fernseher, hat er seine eigene TV-Ausgabe; sonst
+    wird für die Dauer der Spiegelung eine virtuelle Ausgabe *name* zur Standard-
+    Ausgabe (wie beim Ton an Lautsprecher), damit der Rechner still bleibt. Die
+    angelegte Ausgabe (oder None) muss der Aufrufer am Ende mit ``stop()`` abbauen.
+    Ohne pactl bleibt es beim Monitor der Standard-Ausgabe.
+    """
+    from ..speaker import pipewire
+
+    try:
+        if TV_SINK in pipewire.sinks():
+            return default_monitor_device(), None
+        sink = pipewire.NullSink(name)
+        sink.start()
+    except (RuntimeError, OSError):
+        return default_monitor_device(), None
+    # Schon laufende Ströme folgen der neuen Standard-Ausgabe nicht von selbst
+    # (am Telefon führt WirePlumber sie über Rollen) – umhängen.
+    with contextlib.suppress(RuntimeError, OSError):
+        for line in pipewire.pactl("list", "short", "sink-inputs").splitlines():
+            with contextlib.suppress(RuntimeError):
+                pipewire.pactl("move-sink-input", line.split("\t")[0], pipewire.NULL_SINK)
+    return sink.monitor, sink
 
 
 # --- Quellbeschreibungen -----------------------------------------------------

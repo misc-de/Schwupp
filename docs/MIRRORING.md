@@ -324,3 +324,70 @@ und Sync-Pakete (`tests/test_airplay_audio.py`). Ganze Sitzungen laufen in den T
 einen Empfänger in Python, der jedes Bild entschlüsselt, und wurden gegen
 doubletakes eigenen Test-Empfänger (Profil eines LG-Fernsehers: HKP 3, PTP
 ohne Anker → NTP) geprüft, ebenso die Weiternutzung einer pyatv-Kopplung.
+
+## Miracast (Wi-Fi Display, 12/2026)
+
+Fire TV und viele Fernseher („Screen Mirroring“, „Screen Share“) spiegeln nur
+über Miracast: kein Cast, kein AirPlay, kein DLNA-Spiegeln. Schwupp spricht
+Wi-Fi Display 1.0 selbst (`app/mirror/miracast_stream/`, Engine
+`app/mirror/miracast.py`, Receiver `app/receivers/miracast.py`).
+
+### Wi-Fi Direct über NetworkManager
+
+- Gesucht wird auf dem `wifi-p2p`-Gerät, das NetworkManager führt
+  (`StartFind` mit 30 s, danach 30 s Pause, alle 2 s die Liste der
+  Gegenstellen). Empfänger erkennt Schwupp am WFD-Element (Unterelement 0,
+  Gerätetyp Primary Sink oder Dual Role); Telefone und Drucker fallen weg.
+  Ein P2P-Gerät, das die Konfiguration auslässt (`unmanaged-devices`), bleibt
+  unberührt – so lässt sich Wi-Fi Direct je Gerät freigeben.
+- Eine Suche wechselt den Funkkanal. Sie ruht deshalb, solange Schwupp
+  irgendetwas sendet (auch zu Cast und AirPlay) und solange eine Gruppe
+  steht.
+- Verbunden wird mit einer flüchtigen Verbindung des Nutzers
+  (`AddAndActivateConnection2`, `persist=volatile`,
+  `bind-activation=dbus-client`, `permissions=user:…`): keine Admin-PIN, und
+  endet Schwupp unerwartet, löst NetworkManager die Gruppe selbst auf. Unser
+  WFD-Element meldet „Source, Sitzung frei, Steuerport 7236“.
+- Ist das Gerät Gruppenleiter, verteilt NetworkManager die Adressen
+  (`ipv4.method=auto` wird dort zu `shared`).
+
+### Ablauf
+
+1. Schon vor dem Aufbau horcht Schwupp auf TCP 7236 (alle Adressen, weil die
+   der Gruppe erst danach feststeht); angenommen wird nur eine Verbindung an
+   die eigene Adresse in der Gruppe.
+2. **M1** `OPTIONS` mit `Require: org.wfa.wfd1.0`, **M2** fragt der Empfänger
+   zurück.
+3. **M3** `GET_PARAMETER`: `wfd_video_formats`, `wfd_audio_codecs`,
+   `wfd_client_rtp_ports`.
+4. Auswahl: Constrained Baseline mit dem höchsten Level, dann das CEA-Format
+   bis zur eingestellten Höhe und Bildrate, das der Empfänger nennt und das
+   sein Level trägt (720p50/60 braucht 3.2, 1080p bis 30 Bilder 4,
+   1080p50/60 4.2); ohne Treffer 640×480p60, das jeder können muss. Ton AAC
+   mit 48 kHz Stereo, wenn er es nennt; LPCM nimmt Schwupp nicht. Die
+   Bitrate bleibt unter der Obergrenze des Levels.
+5. **M4** `SET_PARAMETER` mit genau einem Format, Ton, Präsentations-URL und
+   RTP-Port; **M5** `wfd_trigger_method: SETUP`; **M6/M7** schickt der
+   Empfänger `SETUP` und `PLAY`.
+6. Danach `GET_PARAMETER` als Keep-alive alle 25 s (Sitzung `timeout=30`);
+   `wfd_idr_request` erzwingt ein Schlüsselbild, `PAUSE`/`PLAY` halten den
+   Strom an und setzen ihn mit Schlüsselbild fort. Am Ende bittet Schwupp mit
+   `wfd_trigger_method: TEARDOWN` um das `TEARDOWN` und schließt nach
+   spätestens 2 s.
+
+### Strom
+
+Drei Pipelines wie beim AirPlay-Spiegeln: Bild (Aufnahme → H.264 → appsink),
+Ton (Monitor der TV-Ausgabe → AAC → appsink) und der Strom (zwei appsrc →
+`mpegtsmux alignment=7` → RTP Typ 33 über UDP). Bild auf PID 0x1011, Ton auf
+0x1100, wie die Spezifikation es vorgibt. Erst der Strom stempelt beim
+Eingang, so laufen Bild und Ton im selben Takt, egal wie die Quellen stempeln.
+
+### Geprüft
+
+Die Tests spielen den Empfänger in Python (`tests/_miracast_sink.py`): der
+ganze Ablauf M1–M7, Wünsche des Empfängers, Keep-alive, Abbrüche, und ein
+echter Durchlauf durch GStreamer (Testbild und Testton → H.264/AAC → TS →
+RTP), bei dem beide PIDs ankommen. NetworkManager spielt eine Attrappe; den
+echten Systembus sperren die Tests, weil eine Suche den Funkkanal wechselte.
+Gegen einen echten Fernseher ist der Weg noch nicht geprüft.

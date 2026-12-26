@@ -11,6 +11,9 @@
   den Systemton über PipeWires RAOP-Sink (siehe speaker/).
 * **Sonos** – per SSDP wie DLNA, aber als eigenes Backend ``sonos``: nur der
   Koordinator einer Raumgruppe erscheint („Küche +1"), wie in Emilia.
+* **Miracast** (Fire TV, Fernseher, Windows) – per Wi-Fi Direct über
+  NetworkManager als Backend ``miracast``; gesucht wird in Runden und nur,
+  solange nichts gesendet wird (siehe :meth:`Discovery.set_p2p_search`).
 
 Liefert einheitliche :class:`ReceiverInfo`-Objekte. Callbacks kommen aus
 zeroconf-Threads – die GUI marshallt per ``GLib.idle_add``.
@@ -34,6 +37,7 @@ from zeroconf import IPVersion, ServiceStateChange
 
 from . import net
 from .dlna import guess_controls
+from .mirror.miracast_stream import p2p
 
 AIRPLAY_SERVICE = "_airplay._tcp.local."
 RAOP_SERVICE = "_raop._tcp.local."
@@ -57,6 +61,13 @@ _KIND_PRIORITY = {"chromecast": 5, "webos": 4, "sonos": 3, "airplay": 2, "dlna":
 # AirPlay-Feature-Bits: Video (0) und Bildschirm (7). Ohne beide ist das Gerät
 # ein Lautsprecher und kein Spiegelziel.
 _AIRPLAY_VIDEO_BITS = (1 << 0) | (1 << 7)
+
+# Wi-Fi Direct: So lange sucht jede Runde, so lange ruht die Suche danach, und so
+# oft wird die Liste der Gegenstellen gelesen. Eine Suche wechselt den Funkkanal
+# und kostet Akku; die Pause hält die Liste trotzdem frisch.
+P2P_FIND_S = 30
+P2P_PAUSE_S = 30
+P2P_POLL_S = 2.0
 
 # Wege, die ein AirPlay-Fernseher überflüssig macht. Cast, webOS und Sonos
 # bleiben daneben stehen: ein TV mit Cast und AirPlay erscheint zweimal unter
@@ -232,7 +243,7 @@ def _is_cast_receiver(host: str, port: int = 8009, timeout: float = 1.5) -> bool
 
 @dataclass(frozen=True)
 class ReceiverInfo:
-    kind: str          # "chromecast" | "webos" | "airplay" | "dlna"
+    kind: str          # "chromecast" | "webos" | "airplay" | "dlna" | "miracast" …
     uuid: str
     name: str
     host: str
@@ -246,6 +257,7 @@ class Discovery:
         self,
         on_add: Callable[[ReceiverInfo], None],
         on_remove: Callable[[str], None],
+        p2p_client: p2p.P2P | None = None,
     ) -> None:
         self._on_add = on_add
         self._on_remove = on_remove
@@ -262,6 +274,13 @@ class Discovery:
         self._raop_by_service: dict[str, str] = {}
         # DLNA hat kein Removal-Signal: zählt, wie viele Scans ein Host schweigt
         self._dlna_misses: dict[str, int] = {}
+        # Wi-Fi Direct (Miracast): eigener Thread, erlaubt bis set_p2p_search(False)
+        self._p2p_client = p2p_client
+        self._p2p_stop = threading.Event()
+        self._p2p_allowed = threading.Event()
+        self._p2p_allowed.set()
+        self._p2p_thread: threading.Thread | None = None
+        self._miracast: dict[str, str] = {}      # uuid -> Pfad der Gegenstelle
 
     @staticmethod
     def _key(info: ReceiverInfo) -> str:
@@ -336,9 +355,20 @@ class Discovery:
         )
         self._dlna_thread = threading.Thread(target=self._dlna_loop, daemon=True)
         self._dlna_thread.start()
+        self._p2p_thread = threading.Thread(target=self._miracast_loop, daemon=True,
+                                            name="discovery-p2p")
+        self._p2p_thread.start()
+
+    def set_p2p_search(self, allowed: bool) -> None:
+        """Wi-Fi-Direct-Suche erlauben oder anhalten (eine laufende endet sofort)."""
+        if allowed:
+            self._p2p_allowed.set()
+        else:
+            self._p2p_allowed.clear()
 
     def stop(self) -> None:
         self._dlna_stop.set()
+        self._p2p_stop.set()
         try:
             if self._cast:
                 self._cast.stop_discovery()
@@ -433,6 +463,66 @@ class Discovery:
                 self._emit_remove(inf.uuid)
         for host in seen:
             self._dlna_misses.pop(host, None)
+
+    # -- Miracast (Wi-Fi Direct) ------------------------------------------------
+    def _miracast_loop(self) -> None:
+        """Sucht in Runden nach Miracast-Empfängern, solange es erlaubt ist.
+
+        Ohne NetworkManager oder ohne P2P-Gerät, das er verwaltet, endet der
+        Thread still – dann gibt es hier kein Miracast.
+        """
+        try:
+            client = self._p2p_client or p2p.P2P()
+            device = client.device()
+        except Exception:  # noqa: BLE001
+            return
+        if device is None:
+            return
+        finding = False
+        try:
+            while not self._p2p_stop.is_set():
+                if self._may_find():
+                    try:
+                        client.start_find(device, P2P_FIND_S)
+                        finding = True
+                    except p2p.P2PError as exc:
+                        print(f"[discovery] Wi-Fi-Direct-Suche nicht möglich: {exc}")
+                round_end = time.monotonic() + P2P_FIND_S + P2P_PAUSE_S
+                while time.monotonic() < round_end and not self._p2p_stop.is_set():
+                    if finding and not self._may_find():
+                        client.stop_find(device)
+                        finding = False
+                    if not p2p.connected.is_set():
+                        self._update_miracast(client, device)
+                    self._p2p_stop.wait(P2P_POLL_S)
+        finally:
+            if finding:
+                client.stop_find(device)
+
+    def _may_find(self) -> bool:
+        return self._p2p_allowed.is_set() and not p2p.connected.is_set()
+
+    def _update_miracast(self, client: p2p.P2P, device: str) -> None:
+        try:
+            peers = client.peers(device)
+        except p2p.P2PError:
+            return
+        current = {f"miracast:{peer.hw_address}": peer for peer in peers}
+        for uuid in [u for u in self._miracast if u not in current]:
+            del self._miracast[uuid]
+            self._emit_remove(uuid)
+        for uuid, peer in current.items():
+            known = self._miracast.get(uuid)
+            if known == peer.path:
+                continue
+            if known is not None:
+                # Neues Objekt bei NetworkManager: der alte Pfad taugt nicht mehr
+                self._emit_remove(uuid)
+            self._miracast[uuid] = peer.path
+            self._emit_add(ReceiverInfo(
+                kind="miracast", uuid=uuid, name=peer.name, host=peer.hw_address,
+                port=peer.info.port, model=peer.model, raw=p2p.Target(device, peer),
+            ))
 
     # -- Chromecast -----------------------------------------------------------
     def _cast_added(self, uuid: UUID, service: str) -> None:

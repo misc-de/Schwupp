@@ -446,3 +446,13 @@ def test_media_by_extension_or_content(tmp_path):
     clip.write_bytes(b"\0\0\0\x18ftypisom\0\0\0\0isomiso2" + b"\0" * 64)
     assert is_media_file(str(clip))
     assert not is_media_file(str(tmp_path / "fehlt"))
+
+
+def test_wifi_direct_search_rests_while_a_video_plays(env):
+    from tests.test_service_desktop import RecordingDiscovery
+
+    env._discovery = search = RecordingDiscovery()
+    env.play("cast:tv", "video", env.video)
+    assert search.p2p[-1] is False
+    env.stop_streaming()
+    assert search.p2p[-1] is True

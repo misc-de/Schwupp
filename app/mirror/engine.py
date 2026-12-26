@@ -192,6 +192,7 @@ def gst_init():
 _ENGINE_MODULES = (
     ("native", "NativeMirrorEngine"),
     ("airplay", "AirplayMirrorEngine"),
+    ("miracast", "MiracastMirrorEngine"),
     ("doubletake", "DoubletakeMirrorEngine"),
     ("hls", "HlsMirrorEngine"),
     ("dlnats", "DlnaTsMirrorEngine"),
@@ -244,6 +245,8 @@ _KIND_ENGINES: dict[str, tuple[str, ...]] = {
     "webos": (),
     "airplay": ("airplay", "doubletake", "hls"),
     "dlna": (),
+    # Miracast-Empfänger spiegeln nur, und nur über Wi-Fi Display
+    "miracast": ("miracast",),
 }
 
 
